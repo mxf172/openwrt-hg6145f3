@@ -31,6 +31,8 @@ const config_specs = [
 	{ key: 3,  name: 'version', option: 'version', scalar: false, legacy: true },
 	{ key: 4,  name: 'equipment-id', option: 'equipment_id', scalar: false },
 	{ key: 5,  name: 'password', option: 'password', scalar: false, secret: true },
+	{ key: 20, name: 'loid', option: 'loid', scalar: false },
+	{ key: 21, name: 'loid-password', option: 'loid_password', scalar: false, secret: true },
 	{ key: 6,  name: 'traffic-management-option', option: 'traffic_management_option', scalar: true },
 	{ key: 7,  name: 'onu-type', option: 'onu_type', scalar: true },
 	{ key: 8,  name: 'uni-count', option: 'uni_count', scalar: true },
