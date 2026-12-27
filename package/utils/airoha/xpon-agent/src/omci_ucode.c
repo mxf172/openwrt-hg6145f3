@@ -114,6 +114,15 @@ static uc_value_t *config_value_decode(uint16_t key, const void *data, size_t le
 		return hex_value(data, len);
 	}
 
+	if ((key == OMCI_CONFIG_LOID && len == OMCI_LOID_LEN) ||
+	    (key == OMCI_CONFIG_LOID_PASSWORD && len == OMCI_LOID_PASSWORD_LEN)) {
+		for (n = len; n && !p[n - 1]; n--)
+			;
+		if (bytes_printable(p, n))
+			return ucv_string_new_length((const char *)p, n);
+		return hex_value(data, len);
+	}
+
 	if (key == OMCI_CONFIG_VERSION || key == OMCI_CONFIG_HARDWARE_VERSION ||
 	    key == OMCI_CONFIG_SOFTWARE_VERSION_0 ||
 	    key == OMCI_CONFIG_SOFTWARE_VERSION_1 ||
