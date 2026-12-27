@@ -36,9 +36,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create vendor \
+          gh release create vendor -R mxf172/openwrt-hg6145f3 \
             --title "Vendored source archives" \
             --notes "Deterministic git-archive snapshots of pinned upstream commits." || true
-          gh release upload vendor --clobber \
+          gh release upload vendor -R mxf172/openwrt-hg6145f3 --clobber \
             atf-airoha-2026.11.15~832520c6.tar.zst \
             atf-airoha-host-2026.11.15~832520c6.tar.zst
