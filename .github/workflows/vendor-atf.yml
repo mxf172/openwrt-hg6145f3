@@ -1,0 +1,44 @@
+name: vendor-atf
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vendor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zstd
+
+      - name: Fetch pinned ATF airoha source
+        run: |
+          git clone https://sirherobrine23.com.br/airoha/atf-airoha.git atf
+          cd atf
+          git checkout 832520c65e8bfd9bd176411f16741f5ea5f9f7df
+          git log -1 --format='pinned commit: %H %ci %s'
+
+      - name: Create deterministic archives
+        run: |
+          set -e
+          git -C atf archive --format=tar --prefix=atf-airoha/ \
+            832520c65e8bfd9bd176411f16741f5ea5f9f7df -o atf.tar
+          zstd -q -19 -T0 -f atf/atf.tar -o atf-airoha-2026.11.15~832520c6.tar.zst
+          cp atf-airoha-2026.11.15~832520c6.tar.zst atf-airoha-host-2026.11.15~832520c6.tar.zst
+          sha256sum *.tar.zst
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create vendor \
+            --title "Vendored source archives" \
+            --notes "Deterministic git-archive snapshots of pinned upstream commits." || true
+          gh release upload vendor --clobber \
+            atf-airoha-2026.11.15~832520c6.tar.zst \
+            atf-airoha-host-2026.11.15~832520c6.tar.zst
