@@ -1,0 +1,259 @@
+﻿From: dev <dev@local>
+Subject: [PATCH] net: xpon: omci: add CTC LOID authentication (ME 65530)
+
+China Telecom/Unicom GPON lines authenticate an ONU with a 24 byte
+logical ONU id (LOID) instead of the 10 byte PLOAM password. The OLT
+reads the LOID and its optional 12 byte password from vendor specific
+managed entity 65530 once the ONU reaches O5 and writes the
+authentication result back into attribute 4.
+
+Add that managed entity to the baseline agent, seeded from two new
+configuration keys (OMCI_CONFIG_LOID and OMCI_CONFIG_LOID_PASSWORD), so
+the LOID can be supplied by the user through netlink, sysfs or UCI.
+
+The wire layout matches a reference ONU captured on a China Unicom line:
+attribute 1 operator id (4 bytes), attribute 2 LOID (24 bytes),
+attribute 3 LOID password (12 bytes), attribute 4 status (1 byte, RW).
+diff --git a/include/uapi/linux/omci.h b/include/uapi/linux/omci.h
+index aa62de8..25673bd 100644
+--- a/include/uapi/linux/omci.h
++++ b/include/uapi/linux/omci.h
+@@ -11,6 +11,11 @@
+ #define OMCI_EXT_VLAN_MAX_RULES	32
+ #define OMCI_EXT_VLAN_RULE_LEN	16
+ #define OMCI_OLT_VENDOR_ID_LEN	4
++
++/* CTC LOID authentication (vendor specific ME 65530) field widths. */
++#define OMCI_LOID_LEN		24
++#define OMCI_LOID_PASSWORD_LEN	12
++#define OMCI_LOID_OPERATOR_ID_LEN	4
+ #define OMCI_OLT_EQUIPMENT_ID_LEN	20
+ #define OMCI_OLT_VERSION_LEN	14
+ #define OMCI_HARDWARE_VERSION_LEN	14
+@@ -321,6 +326,14 @@ enum omci_config_key {
+ 	OMCI_CONFIG_SOFTWARE_VERSION_1,
+ 	OMCI_CONFIG_AGENT_REBOOT,
+ 
++	/*
++	 * CTC LOID authentication, exchanged through vendor specific ME 65530
++	 * once the ONU is in O5. Both are printable ASCII, NUL padded on the
++	 * wire: the LOID to 24 bytes and its optional password to 12 bytes.
++	 */
++	OMCI_CONFIG_LOID,
++	OMCI_CONFIG_LOID_PASSWORD,
++
+ 	__OMCI_CONFIG_MAX,
+ };
+ 
+diff --git a/net/xpon/omci/agent.c b/net/xpon/omci/agent.c
+index d9699d2..3d96ab5 100644
+--- a/net/xpon/omci/agent.c
++++ b/net/xpon/omci/agent.c
+@@ -1480,6 +1480,23 @@ static void omci_agent_refresh_identity_locked(struct omci_agent *agent)
+ 		memcpy(object->data + 19, agent->config.serial_number,
+ 		       sizeof(agent->config.serial_number));
+ 	}
++
++	/*
++	 * CTC LOID authentication: the OLT reads attributes 2/3 in O5 and
++	 * writes the authentication result into attribute 4. Keep that result
++	 * across identity refreshes, it belongs to the OLT.
++	 */
++	object = omci_mib_lookup(agent, OMCI_CLASS_CTC_LOID, 0);
++	if (object) {
++		u8 status = object->data[OMCI_CTC_LOID_STATUS_OFFSET];
++
++		memset(object->data, 0, sizeof(object->data));
++		memcpy(object->data + OMCI_LOID_OPERATOR_ID_LEN,
++		       agent->config.loid, OMCI_LOID_LEN);
++		memcpy(object->data + OMCI_LOID_OPERATOR_ID_LEN + OMCI_LOID_LEN,
++		       agent->config.loid_password, OMCI_LOID_PASSWORD_LEN);
++		object->data[OMCI_CTC_LOID_STATUS_OFFSET] = status;
++	}
+ }
+ 
+ static void omci_agent_apply_identity(struct omci_agent *agent,
+@@ -1756,6 +1773,17 @@ static int omci_agent_populate_defaults(struct omci_device *odev)
+ 				   sizeof(data));
+ 	if (ret)
+ 		return ret;
++
++	/* CTC LOID authentication is an ONU-side object, offered in O5. */
++	memset(data, 0, sizeof(data));
++	memcpy(data + OMCI_LOID_OPERATOR_ID_LEN, agent->config.loid,
++	       OMCI_LOID_LEN);
++	memcpy(data + OMCI_LOID_OPERATOR_ID_LEN + OMCI_LOID_LEN,
++	       agent->config.loid_password, OMCI_LOID_PASSWORD_LEN);
++	ret = omci_mib_add_default(agent, OMCI_CLASS_CTC_LOID, 0, data,
++				   sizeof(data));
++	if (ret)
++		return ret;
+ 	memset(data, 0, sizeof(data));
+ 	ret = omci_mib_add_default(agent, OMCI_CLASS_ANI_G,
+ 				   OMCI_ANI_G_ENTITY_ID, data, sizeof(data));
+@@ -4836,6 +4864,14 @@ int omci_agent_config_get(struct omci_device *odev, u16 key, void *value,
+ 		source = agent->config.password;
+ 		source_len = sizeof(agent->config.password);
+ 		break;
++	case OMCI_CONFIG_LOID:
++		source = agent->config.loid;
++		source_len = sizeof(agent->config.loid);
++		break;
++	case OMCI_CONFIG_LOID_PASSWORD:
++		source = agent->config.loid_password;
++		source_len = sizeof(agent->config.loid_password);
++		break;
+ 	case OMCI_CONFIG_TRAFFIC_MGMT_OPTION:
+ 		scalar = agent->config.traffic_mgmt_option;
+ 		source = &scalar;
+@@ -5032,6 +5068,34 @@ static int __omci_agent_config_set_source(struct omci_device *odev, u16 key,
+ 		memcpy(agent->config.password, value, len);
+ 		agent->config.password_source = source;
+ 		break;
++	case OMCI_CONFIG_LOID: {
++		u8 loid[OMCI_LOID_LEN] = {};
++
++		if (len > sizeof(loid)) {
++			ret = -E2BIG;
++			break;
++		}
++		memcpy(loid, value, len);
++		changed = !!memcmp(agent->config.loid, loid, sizeof(loid));
++		memcpy(agent->config.loid, loid, sizeof(loid));
++		agent->config.loid_source = source;
++		break;
++	}
++	case OMCI_CONFIG_LOID_PASSWORD: {
++		u8 loid_password[OMCI_LOID_PASSWORD_LEN] = {};
++
++		if (len > sizeof(loid_password)) {
++			ret = -E2BIG;
++			break;
++		}
++		memcpy(loid_password, value, len);
++		changed = !!memcmp(agent->config.loid_password, loid_password,
++				   sizeof(loid_password));
++		memcpy(agent->config.loid_password, loid_password,
++		       sizeof(loid_password));
++		agent->config.loid_password_source = source;
++		break;
++	}
+ 	case OMCI_CONFIG_OLT_PROFILE:
+ 		if (len != sizeof(scalar)) {
+ 			ret = -EINVAL;
+@@ -5246,6 +5310,12 @@ int omci_agent_config_source_get(struct omci_device *odev, u16 key, u8 *source)
+ 	case OMCI_CONFIG_PASSWORD:
+ 		*source = agent->config.password_source;
+ 		break;
++	case OMCI_CONFIG_LOID:
++		*source = agent->config.loid_source;
++		break;
++	case OMCI_CONFIG_LOID_PASSWORD:
++		*source = agent->config.loid_password_source;
++		break;
+ 	case OMCI_CONFIG_ONU_TYPE:
+ 		*source = agent->config.onu_type_source;
+ 		break;
+diff --git a/net/xpon/omci/internal.h b/net/xpon/omci/internal.h
+index f2ceb41..0b25f52 100644
+--- a/net/xpon/omci/internal.h
++++ b/net/xpon/omci/internal.h
+@@ -78,6 +78,8 @@ struct omci_agent_config {
+ 	u8 software_version[2][OMCI_SOFTWARE_VERSION_LEN];
+ 	u8 equipment_id[20];
+ 	u8 password[10];
++	u8 loid[OMCI_LOID_LEN];
++	u8 loid_password[OMCI_LOID_PASSWORD_LEN];
+ 	u8 serial_source;
+ 	u8 vendor_source;
+ 	u8 version_source;
+@@ -86,6 +88,8 @@ struct omci_agent_config {
+ 	u8 omcc_version_source;
+ 	u8 equipment_source;
+ 	u8 password_source;
++	u8 loid_source;
++	u8 loid_password_source;
+ 	u8 traffic_mgmt_option;
+ 	u8 onu_type;
+ 	u8 onu_type_source;
+diff --git a/net/xpon/omci/me.c b/net/xpon/omci/me.c
+index dbdc396..117bcbd 100644
+--- a/net/xpon/omci/me.c
++++ b/net/xpon/omci/me.c
+@@ -611,6 +611,19 @@ static const struct omci_attr_desc omci_attribute_attrs[] = {
+ 	OMCI_ATTR(7, 45, 1, OMCI_R),
+ };
+ 
++/*
++ * CTC LOID authentication, vendor specific ME 65530.
++ * Attribute 1 is the operator id, 2 the 24 byte LOID, 3 its optional
++ * 12 byte password and 4 the authentication result written by the OLT.
++ */
++static const struct omci_attr_desc omci_ctc_loid_attrs[] = {
++	OMCI_ATTR(15, 0, OMCI_LOID_OPERATOR_ID_LEN, OMCI_R),
++	OMCI_ATTR(14, OMCI_LOID_OPERATOR_ID_LEN, OMCI_LOID_LEN, OMCI_R),
++	OMCI_ATTR(13, OMCI_LOID_OPERATOR_ID_LEN + OMCI_LOID_LEN,
++		  OMCI_LOID_PASSWORD_LEN, OMCI_R),
++	OMCI_ATTR(12, OMCI_CTC_LOID_STATUS_OFFSET, 1, OMCI_RW),
++};
++
+ #define STANDARD_ACTIONS (OMCI_ME_ACTION_GET | OMCI_ME_ACTION_SET)
+ #define OLT_CREATED_ACTIONS (OMCI_ME_ACTION_CREATE | OMCI_ME_ACTION_DELETE | \
+ 			     OMCI_ME_ACTION_GET | OMCI_ME_ACTION_SET)
+@@ -632,6 +645,18 @@ static const struct omci_attr_desc omci_attribute_attrs[] = {
+ 	  .attrs = (_attrs), .num_attrs = ARRAY_SIZE(_attrs) }
+ 
+ static const struct omci_me_desc omci_me_descs[] = {
++	/*
++	 * CTC LOID authentication (China Telecom/Unicom). The OLT reads the
++	 * 24 byte LOID and its optional password in O5 and writes the
++	 * authentication result back into attribute 4.
++	 */
++	STANDARD_DESC(OMCI_CLASS_CTC_LOID, "CTC LOID authentication",
++		      STANDARD_ACTIONS,
++		      OMCI_ME_F_ONU_CREATED | OMCI_ME_F_VENDOR |
++		      OMCI_ME_F_NO_MIB_UPLOAD,
++		      GENMASK(15, 12), 0, OMCI_CTC_LOID_DATA_LEN,
++		      OMCI_CLASS_CATEGORY_VENDOR, OMCI_CLASS_SUPPORT_NATIVE,
++		      omci_ctc_loid_attrs),
+ 	STANDARD_DESC(OMCI_CLASS_SOFTWARE_IMAGE, "Software image",
+ 		      OMCI_ME_ACTION_GET, OMCI_ME_F_ONU_CREATED,
+ 		      GENMASK(15, 12), GENMASK(15, 12), 17,
+diff --git a/net/xpon/omci/me.h b/net/xpon/omci/me.h
+index d52dda9..6491743 100644
+--- a/net/xpon/omci/me.h
++++ b/net/xpon/omci/me.h
+@@ -82,6 +82,11 @@ struct omci_mib_object;
+ #define OMCI_CLASS_NOKIA_VLAN_DS_SUPPLEMENTAL	65305
+ #define OMCI_CLASS_NOKIA_VLAN_US_POLICER	65306
+ 
++/* CTC logical ONU authentication (China Telecom/Unicom), vendor specific. */
++#define OMCI_CLASS_CTC_LOID		65530
++#define OMCI_CTC_LOID_DATA_LEN		41
++#define OMCI_CTC_LOID_STATUS_OFFSET	40
++
+ #define OMCI_ME_ACTION_CREATE		BIT(4)
+ #define OMCI_ME_ACTION_DELETE		BIT(6)
+ #define OMCI_ME_ACTION_SET		BIT(8)
+diff --git a/net/xpon/omci/sysfs.c b/net/xpon/omci/sysfs.c
+index 77a85f4..1773891 100644
+--- a/net/xpon/omci/sysfs.c
++++ b/net/xpon/omci/sysfs.c
+@@ -336,6 +336,8 @@ OMCI_CONFIG_STRING_ATTR_RW(equipment_id, OMCI_CONFIG_EQUIPMENT_ID);
+ OMCI_CONFIG_STRING_ATTR_RW(hardware_version, OMCI_CONFIG_HARDWARE_VERSION);
+ OMCI_CONFIG_STRING_ATTR_RW(software_version_0, OMCI_CONFIG_SOFTWARE_VERSION_0);
+ OMCI_CONFIG_STRING_ATTR_RW(software_version_1, OMCI_CONFIG_SOFTWARE_VERSION_1);
++OMCI_CONFIG_STRING_ATTR_RW(loid, OMCI_CONFIG_LOID);
++OMCI_CONFIG_STRING_ATTR_RW(loid_password, OMCI_CONFIG_LOID_PASSWORD);
+ 
+ static ssize_t vendor_id_show(struct device *dev,
+ 			      struct device_attribute *attr, char *buf)
+@@ -696,6 +698,8 @@ static struct attribute *omci_attrs[] = {
+ 	&dev_attr_serial_number.attr,
+ 	&dev_attr_vendor_id.attr,
+ 	&dev_attr_password.attr,
++	&dev_attr_loid.attr,
++	&dev_attr_loid_password.attr,
+ 	&dev_attr_equipment_id.attr,
+ 	&dev_attr_hardware_version.attr,
+ 	&dev_attr_software_version_0.attr,
