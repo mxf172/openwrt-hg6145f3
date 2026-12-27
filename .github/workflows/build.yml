@@ -69,6 +69,11 @@ jobs:
           mkdir -p dl
           gh release download vendor -R ${{ github.repository }} \
             -p 'atf-airoha*.tar.zst' --dir dl --clobber
+          # The package Makefile fetches these by exact name; a renamed asset
+          # would otherwise only surface as a download 404 in the middle of
+          # the build, after the toolchain has already been compiled.
+          test -s dl/atf-airoha-2026.11.15.832520c6.tar.zst
+          test -s dl/atf-airoha-host-2026.11.15.832520c6.tar.zst
           sha256sum dl/atf-airoha*.tar.zst
 
       - name: Download sources

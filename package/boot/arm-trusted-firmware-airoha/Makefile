@@ -169,23 +169,26 @@ else
 endif
 endef
 
-# The archive is a deterministic `git archive` snapshot of the pinned commit
-# below, hosted as a release asset. Regenerating the tarball on every build
-# host makes the mirror hash depend on the local tar/zstd versions, which
-# broke clean checkouts with a hash mismatch even though the content was
-# identical. The commit hash still pins the content itself.
+# The archive is a deterministic `git archive` snapshot of commit
+# 832520c65e8bfd9bd176411f16741f5ea5f9f7df, hosted as a release asset.
+# Regenerating the tarball on every build host makes the mirror hash depend
+# on the local tar/zstd versions, which broke clean checkouts with a hash
+# mismatch even though the content was identical.
+#
+# GitHub rewrites "~" to "." in release asset names, so FILE must use the
+# sanitised spelling published by the vendor-atf workflow: a "~" here makes
+# the fallback download 404 and aborts the build. The host variant shares
+# the content but keeps a distinct name, so both download rules stay apart.
 define Download/atf-airoha
-  SOURCE_DATE:=2026-11-15
-  SOURCE_VERSION:=832520c65e8bfd9bd176411f16741f5ea5f9f7df
   URL:=https://github.com/mxf172/openwrt-hg6145f3/releases/download/vendor
-  FILE:=atf-airoha-2026.11.15~832520c6.tar.zst
+  FILE:=atf-airoha-2026.11.15.832520c6.tar.zst
   HASH:=233b9f821a108caee2452cebc922b2c05ccf819836b4be1cfacf6d3786e90146
   SUBDIR:=atf-airoha
 endef
 
 define Download/atf-airoha-host
   $(call Download/atf-airoha)
-  FILE:=atf-airoha-host-$$$$(subst -,.,$$$$(SOURCE_DATE))~$$$$(call version_abbrev,$$$$(SOURCE_VERSION)).tar.zst
+  FILE:=atf-airoha-host-2026.11.15.832520c6.tar.zst
 endef
 
 MBEDTLS_NAME:=mbedtls
