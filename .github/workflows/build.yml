@@ -62,6 +62,15 @@ jobs:
           cp configs/hg6145f3.config .config
           make defconfig
 
+      - name: Fetch vendored source archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dl
+          gh release download vendor -R ${{ github.repository }} \
+            -p 'atf-airoha*.tar.zst' --dir dl --clobber
+          sha256sum dl/atf-airoha*.tar.zst
+
       - name: Download sources
         run: make -j"$(nproc)" download
 
@@ -77,6 +86,14 @@ jobs:
         run: |
           ls -l bin/targets/airoha/en7523/ || true
           sha256sum bin/targets/airoha/en7523/*sysupgrade*.bin || true
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hg6145f3-build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Upload firmware
         uses: actions/upload-artifact@v4
