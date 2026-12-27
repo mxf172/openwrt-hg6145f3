@@ -1,0 +1,76 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hg6145f3-build
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+                      /opt/hostedtoolcache /usr/local/lib/android 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install host prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev libelf-dev python3 python3-setuptools \
+            rsync unzip zlib1g-dev file wget curl xsltproc qemu-utils swig \
+            ccache time nodejs
+
+      - name: Check LuCI javascript syntax
+        run: |
+          find package/utils/airoha/luci-app-xpon -name '*.js' -print0 | \
+            xargs -0 -n1 node --check
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure
+        run: |
+          cp configs/hg6145f3.config .config
+          make defconfig
+
+      - name: Download sources
+        run: make -j"$(nproc)" download
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee build.log || {
+            echo "parallel build failed, retrying single threaded"
+            make -j1 V=s 2>&1 | tee -a build.log
+          }
+
+      - name: List images
+        run: |
+          ls -l bin/targets/airoha/en7523/ || true
+          sha256sum bin/targets/airoha/en7523/*sysupgrade*.bin || true
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: hg6145f3-firmware
+          path: |
+            bin/targets/airoha/en7523/
+            build.log
+          if-no-files-found: error
