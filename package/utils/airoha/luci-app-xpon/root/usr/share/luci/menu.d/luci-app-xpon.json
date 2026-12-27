@@ -11,9 +11,17 @@
 			]
 		}
 	},
-	"admin/xpon/config": {
-		"title": "Configuration",
+	"admin/xpon/status": {
+		"title": "运行状态",
 		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "xpon/status"
+		}
+	},
+	"admin/xpon/config": {
+		"title": "参数配置",
+		"order": 20,
 		"action": {
 			"type": "view",
 			"path": "xpon/config"
@@ -21,29 +29,21 @@
 	},
 	"admin/xpon/omci": {
 		"title": "OMCI",
-		"order": 20,
+		"order": 30,
 		"action": {
 			"type": "firstchild"
 		}
 	},
 	"admin/xpon/epon": {
 		"title": "EPON",
-		"order": 30,
+		"order": 40,
 		"action": {
 			"type": "view",
 			"path": "xpon/epon"
 		}
 	},
-	"admin/xpon/status": {
-		"title": "Status",
-		"order": 40,
-		"action": {
-			"type": "view",
-			"path": "xpon/status"
-		}
-	},
 	"admin/xpon/omci/status": {
-		"title": "Status",
+		"title": "OMCI 状态",
 		"order": 10,
 		"action": {
 			"type": "view",
@@ -51,7 +51,7 @@
 		}
 	},
 	"admin/xpon/omci/profiles": {
-		"title": "Profiles",
+		"title": "OLT 兼容配置",
 		"order": 20,
 		"action": {
 			"type": "view",
@@ -59,14 +59,14 @@
 		}
 	},
 	"admin/xpon/omci/mib": {
-		"title": "MIB",
+		"title": "MIB 浏览",
 		"order": 30,
 		"action": {
 			"type": "firstchild"
 		}
 	},
 	"admin/xpon/omci/mib/inventory": {
-		"title": "Inventory",
+		"title": "设备信息",
 		"order": 10,
 		"action": {
 			"type": "view",
@@ -82,7 +82,7 @@
 		}
 	},
 	"admin/xpon/omci/mib/bridge": {
-		"title": "Bridge / UNI",
+		"title": "桥接 / UNI",
 		"order": 30,
 		"action": {
 			"type": "view",
@@ -90,7 +90,7 @@
 		}
 	},
 	"admin/xpon/omci/mib/multicast": {
-		"title": "Multicast",
+		"title": "组播",
 		"order": 40,
 		"action": {
 			"type": "view",
@@ -98,7 +98,7 @@
 		}
 	},
 	"admin/xpon/omci/mib/other": {
-		"title": "Other",
+		"title": "其他对象",
 		"order": 50,
 		"action": {
 			"type": "view",
