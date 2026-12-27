@@ -33,7 +33,19 @@ jobs:
             build-essential clang flex bison g++ gawk gettext git \
             libncurses-dev libssl-dev libelf-dev python3 python3-setuptools \
             rsync unzip zlib1g-dev file wget curl xsltproc qemu-utils swig \
-            ccache time nodejs
+            ccache time nodejs u-boot-tools device-tree-compiler bc \
+            libtool-bin autoconf automake pkg-config subversion
+
+      # The tree ships tools/bison disabled and expects the host bison of the
+      # same version, but rules.mk still points BISON_PKGDATADIR at
+      # staging_dir/host/share/bison, so that path must exist before building.
+      - name: Provide host bison data directory
+        run: |
+          bison --version | head -n1
+          test -f /usr/share/bison/m4sugar/m4sugar.m4
+          mkdir -p staging_dir/host/share
+          ln -sfn /usr/share/bison staging_dir/host/share/bison
+          ls -l staging_dir/host/share/bison/m4sugar/m4sugar.m4
 
       - name: Check LuCI javascript syntax
         run: |
