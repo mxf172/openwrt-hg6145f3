@@ -169,13 +169,17 @@ else
 endif
 endef
 
+# The archive is a deterministic `git archive` snapshot of the pinned commit
+# below, hosted as a release asset. Regenerating the tarball on every build
+# host makes the mirror hash depend on the local tar/zstd versions, which
+# broke clean checkouts with a hash mismatch even though the content was
+# identical. The commit hash still pins the content itself.
 define Download/atf-airoha
   SOURCE_DATE:=2026-11-15
   SOURCE_VERSION:=832520c65e8bfd9bd176411f16741f5ea5f9f7df
-  URL:=https://sirherobrine23.com.br/airoha/atf-airoha.git
-  PROTO:=git
-  FILE:=atf-airoha-$$$$(subst -,.,$$$$(SOURCE_DATE))~$$$$(call version_abbrev,$$$$(SOURCE_VERSION)).tar.zst
-  MIRROR_HASH:=e3a5e1fab334d6b506a0242de28937d05ddc875ea3ca1ee8c9059344ed9c9b0d
+  URL:=https://github.com/mxf172/openwrt-hg6145f3/releases/download/vendor
+  FILE:=atf-airoha-2026.11.15~832520c6.tar.zst
+  HASH:=233b9f821a108caee2452cebc922b2c05ccf819836b4be1cfacf6d3786e90146
   SUBDIR:=atf-airoha
 endef
 
