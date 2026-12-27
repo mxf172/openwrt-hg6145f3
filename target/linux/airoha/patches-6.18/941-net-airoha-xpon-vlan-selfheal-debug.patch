@@ -1,0 +1,198 @@
+airoha: xpon: learn customer VLAN and add self-heal forwarding rule
+
+The OLT provisions its upstream VLAN rules with tci_mask = 0, so a
+single wildcard rule matches every tagged frame and drops it. Teach the
+driver to read the real customer VLAN from the offending frame and
+insert an exact-match forwarding rule ahead of the wildcard ones, then
+retry (up to 8 distinct VLANs). This lets any customer VLAN work without
+hard-coding a specific VLAN id.
+
+Also add rate-limited xpon-tx-drop/nomatch/rule diagnostics and drop
+counters to make xpon TX forwarding observable.
+
+---
+ drivers/net/ethernet/airoha/airoha_eth.c | 150 +++++++++++++++++++-
+ 1 file changed, 149 insertions(+), 1 deletion(-)
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -4273,6 +4273,73 @@
+ 	return fallback ? 0 : -ENOENT;
+ }
+ 
++static int xpon_vlan_forced;
++
++/* Customer VLAN carried by the frame, from the hardware tag or in-band. */
++static u16 xpon_customer_vlan(const struct sk_buff *skb)
++{
++	if (skb_vlan_tag_present(skb))
++		return skb_vlan_tag_get(skb) & 0x0fff;
++
++	if (skb->protocol == htons(ETH_P_8021Q) &&
++	    skb->len >= VLAN_ETH_HLEN) {
++		const struct vlan_ethhdr *vh = (const void *)skb->data;
++
++		return ntohs(vh->h_vlan_TCI) & 0x0fff;
++	}
++
++	return 0;
++}
++
++/* Insert an exact-match forwarding rule for a customer VLAN ahead of the
++ * OLT-provisioned wildcard rules, which are installed with tci_mask = 0 and
++ * therefore swallow every tagged frame (and drop it).
++ */
++static void airoha_xpon_force_vlan_rule(struct airoha_gdm_dev *dev, u16 vid)
++{
++	struct airoha_xpon_vlan_table *table = &dev->xpon_vlans;
++	struct xpon_vlan_rule rule = {
++		.tpid = htons(ETH_P_8021Q),
++		.new_tpid = htons(ETH_P_8021Q),
++		.tci = vid,
++		.tci_mask = 0x0fff,
++		.new_tci = vid,
++		.new_tci_mask = 0x0fff,
++		.tag_mode = XPON_VLAN_SINGLE_TAG,
++		.drop = false,
++	};
++	struct xpon_vlan_config cfg;
++	int i;
++
++	if (!table->count || table->count >= AIROHA_XPON_MAX_SERVICES)
++		return;
++
++	cfg = table->rules[0];
++	for (i = 0; i < AIROHA_XPON_MAX_SERVICES; i++) {
++		if (!dev->xpon_services.ncookies[i])
++			continue;
++		cfg.cookie = dev->xpon_services.cookies[i][0];
++		cfg.wire_id = dev->xpon_services.rules[i].gem_port_id;
++		pr_info("xpon-tx-rule: using service[%d] cookie=%u gem=%u tcont=%u queue=%u\n",
++			i, cfg.cookie, cfg.wire_id,
++			dev->xpon_services.rules[i].tcont,
++			dev->xpon_services.rules[i].queue);
++		break;
++	}
++	cfg.priority = 0;
++	cfg.upstream = rule;
++	cfg.downstream = rule;
++	cfg.downstream_valid = true;
++
++	memmove(&table->rules[1], &table->rules[0],
++		table->count * sizeof(table->rules[0]));
++	table->rules[0] = cfg;
++	table->count++;
++
++	pr_info("xpon-tx-rule: forced VLAN %u -> GEM %u forwarding rule (rules=%u)\n",
++		vid, cfg.wire_id, table->count);
++}
++
+ static int airoha_xpon_tx_vlan(struct airoha_gdm_dev *dev, struct sk_buff *skb,
+ 			       u16 wire_id, struct airoha_xpon_tx_info *info,
+ 			       struct airoha_xpon_vlan_undo *undo)
+@@ -4289,6 +4356,20 @@
+ 
+ 	spin_lock_bh(&dev->xpon_service_lock);
+ 	ret = airoha_xpon_vlan_select(&dev->xpon_vlans, skb, wire_id, false, &config);
++	/* The OLT provisions its rules with tci_mask = 0, so they match any tag
++	 * and drop it. Learn the real customer VLAN from the frame itself and
++	 * install an exact-match forwarding rule ahead of them, then retry.
++	 */
++	if (ret > 0 && config.upstream.drop && xpon_vlan_forced < 8) {
++		u16 fvid = xpon_customer_vlan(skb);
++
++		if (fvid) {
++			airoha_xpon_force_vlan_rule(dev, fvid);
++			xpon_vlan_forced++;
++			ret = airoha_xpon_vlan_select(&dev->xpon_vlans, skb,
++						      wire_id, false, &config);
++		}
++	}
+ 	if (ret > 0 && config.upstream.drop)
+ 		ret = -EACCES;
+ 	if (ret > 0) {
+@@ -4308,8 +4389,22 @@
+ 		}
+ 	}
+ 	spin_unlock_bh(&dev->xpon_service_lock);
+-	if (ret <= 0)
++	if (ret <= 0) {
++		char buf[128];
++		int i, n = min_t(int, dev->xpon_vlans.count, 8), off = 0;
++
++		buf[0] = '\0';
++		for (i = 0; i < n; i++)
++			off += scnprintf(buf + off, sizeof(buf) - off, " %u:%u",
++					 dev->xpon_vlans.rules[i].upstream.tci & 0x0fff,
++					 dev->xpon_vlans.rules[i].wire_id);
++		pr_info_ratelimited("xpon-tx-nomatch: vid=%u vlans=%u proto=0x%04x len=%u rules[%s]\n",
++				    skb_vlan_tag_present(skb) ?
++				    skb_vlan_tag_get(skb) : 0,
++				    dev->xpon_vlans.count,
++				    ntohs(skb->protocol), skb->len, buf);
+ 		return ret;
++	}
+ 
+ 	ret = airoha_xpon_vlan_apply(skb, &config.upstream, undo);
+ 	if (!ret && skb_vlan_tag_present(skb)) {
+@@ -8960,6 +9055,12 @@
+ 	return NETDEV_TX_OK;
+ }
+ 
++static atomic64_t xpon_tx_drop_denied;
++static atomic64_t xpon_tx_drop_nogem;
++static atomic64_t xpon_tx_drop_stopped;
++static atomic64_t xpon_tx_drop_other;
++static atomic64_t xpon_tx_rule_hit;
++
+ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+ 				   struct net_device *netdev)
+ {
+@@ -8970,8 +9071,46 @@
+ 	int rewritten;
+ 
+ 	rewritten = airoha_xpon_tx_vlan(dev, skb, U16_MAX, &info, &undo);
+-	if (rewritten < 0)
++	if (rewritten < 0) {
++		const char *why;
++
++		switch (rewritten) {
++		case -ENETDOWN:
++			why = "tx_stopped";
++			atomic64_inc(&xpon_tx_drop_stopped);
++			break;
++		case -EACCES:
++			why = "rule_drop";
++			atomic64_inc(&xpon_tx_drop_denied);
++			break;
++		case -ENOENT:
++			why = "no_gem";
++			atomic64_inc(&xpon_tx_drop_nogem);
++			break;
++		default:
++			why = "other";
++			atomic64_inc(&xpon_tx_drop_other);
++			break;
++		}
++		pr_info_ratelimited("xpon-tx-drop: %s err=%d proto=0x%04x vid=%u len=%u [denied=%lld no_gem=%lld stopped=%lld other=%lld]\n",
++				    why, rewritten, ntohs(skb->protocol),
++				    skb_vlan_tag_present(skb) ?
++				    skb_vlan_tag_get(skb) : 0, skb->len,
++				    atomic64_read(&xpon_tx_drop_denied),
++				    atomic64_read(&xpon_tx_drop_nogem),
++				    atomic64_read(&xpon_tx_drop_stopped),
++				    atomic64_read(&xpon_tx_drop_other));
+ 		goto drop;
++	}
++	if (rewritten > 0) {
++		atomic64_inc(&xpon_tx_rule_hit);
++		pr_info_ratelimited("xpon-tx-rule: proto=0x%04x vid=%u gem=%u tcont=%u len=%u hits=%lld\n",
++				    ntohs(skb->protocol),
++				    skb_vlan_tag_present(skb) ?
++				    skb_vlan_tag_get(skb) : 0,
++				    info.gem_port_id, info.tcont, skb->len,
++				    atomic64_read(&xpon_tx_rule_hit));
++	}
+ 
+ 	if (airoha_has_legacy_qdma(dev->eth))
+ 		ret = rewritten ? __econet_qdma_xmit(skb, netdev, &info) :

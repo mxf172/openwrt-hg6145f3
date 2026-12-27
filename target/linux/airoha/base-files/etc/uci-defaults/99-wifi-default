@@ -1,0 +1,23 @@
+#!/bin/sh
+# 默认开启 WiFi 并设置 SSID / 密码 / 发射功率
+# radio0=2.4G, radio1=5G（按 band 判断，避免顺序假设）
+# 功率 16 dBm ≈ 39 mW；密码 88888888（WPA2-PSK）
+for r in radio0 radio1; do
+	band=$(uci -q get wireless.$r.band)
+	[ -n "$band" ] || continue
+	iface="default_$r"
+	uci -q get wireless.$iface >/dev/null || continue
+	uci -q set wireless.$r.disabled='0'
+	uci -q set wireless.$r.txpower='16'
+	uci -q set wireless.$iface.disabled='0'
+	uci -q set wireless.$iface.encryption='psk2'
+	uci -q set wireless.$iface.key='88888888'
+	if [ "$band" = "5g" ]; then
+		uci -q set wireless.$iface.ssid='OpenWrt_5G'
+	else
+		uci -q set wireless.$iface.ssid='OpenWrt_2.4G'
+	fi
+done
+uci -q commit wireless
+wifi reload 2>/dev/null || wifi up 2>/dev/null
+exit 0

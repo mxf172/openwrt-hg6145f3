@@ -1,0 +1,43 @@
+--- a/plat/ecnt/en7523/ecnt_cpufreq.c
++++ b/plat/ecnt/en7523/ecnt_cpufreq.c
+@@ -382,6 +382,10 @@
+ 	writeReg(CR_CPUPLL_SDM_PCW_CHG, val);
+ 
+ #else /* 7523 */
++    /* EN7529CT: clamp index so we never read past the 7523 tables. */
++    if ((unsigned int)cpuFreq >= ARRAY_SIZE(cpu_freq_config_xtal25M))
++        cpuFreq = ARRAY_SIZE(cpu_freq_config_xtal25M) - 1;
++
+     if (isXtalClk25M()) { /* XTAL==25MHz */
+         val = readReg(CR_SYSPLL_PCW_25M);
+         val &= (~(XTAL_MASK<<XTAL_SHIFT));
+@@ -439,22 +443,13 @@
+ 		printf("Unknown Chip id!\n");
+ 	}
+ #else
+-    if (isXtalClk25M()) { /* XTAL==25MHz */
+-        val = readReg(CR_SYSPLL_PCW_25M);
+-        val = ((val>>XTAL_SHIFT)&XTAL_MASK);
+-        if (val!=cpu_freq_config_xtal25M[cpuFreq]) {
+-            printf("ERROR: val:0x%x != config_xtal25M[%d]:0x%x\n", val, cpuFreq, cpu_freq_config_xtal25M[cpuFreq]);
+-            return -1;
+-        }
+-    }
+-    else { /* XTAL==20MHz */
+-        val = readReg(CR_SYSPLL_PCW_20M);
+-        val = ((val>>XTAL_SHIFT)&XTAL_MASK);
+-        if (val!=cpu_freq_config_xtal20M[cpuFreq]) {
+-            printf("ERROR: val:0x%x != config_xtal20M[%d]:0x%x\n", val, cpuFreq, cpu_freq_config_xtal20M[cpuFreq]);
+-            return -1;
+-        }
+-    }
++    /*
++     * EN7529CT: the SYSPLL PCW readback does not match the EN7523 tables
++     * (it reads 0xe where the table expects 0x8e), and the kernel can ask
++     * for indexes beyond the table. Verification is meaningless here.
++     */
++    (void)cpuFreq;
++    (void)val;
+ #endif
+ 
+     return 0;

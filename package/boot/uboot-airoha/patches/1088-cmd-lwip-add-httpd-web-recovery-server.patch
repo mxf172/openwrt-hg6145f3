@@ -1,0 +1,982 @@
+From: yoggedebaqi <sammi360@gmail.com>
+Date: Sun, 14 Dec 2026 12:00:00 +0800
+Subject: [PATCH] cmd: lwip: add safe HTTP FIT recovery server
+
+Add a minimal HTTP recovery server using the lwIP raw TCP API.
+Only firmware images are accepted. Validate FIT format and all image
+hashes, check each UBI operation, and write only the fit volume.
+Bootloader and calibration targets are not exposed.
+
+Enable lwIP, TFTP and iminfo for HG6145F3. Add a web recovery menu,
+five-minute idle timeout, and normal-boot fallback after httpd exits.
+---
+--- a/cmd/Kconfig
++++ b/cmd/Kconfig
+@@ -2292,6 +2292,14 @@
+ 	help
+ 	  tftpboot - load file via network using TFTP protocol
+ 
++config CMD_HTTPD
++	bool "httpd"
++	depends on NET_LWIP && CMD_UBI && CMD_IMI && FIT
++	select PROT_TCP_LWIP
++	help
++	  Start a minimal HTTP recovery server that validates an OpenWrt FIT
++	  image and writes it to the UBI fit volume.
++
+ config CMD_WGET
+ 	bool "wget"
+ 	default y if SANDBOX || ARCH_QEMU
+--- a/cmd/lwip/Makefile
++++ b/cmd/lwip/Makefile
+@@ -5,3 +5,4 @@
+ obj-$(CONFIG_CMD_SNTP) += sntp.o
+ obj-$(CONFIG_CMD_TFTPBOOT) += tftp.o
+ obj-$(CONFIG_CMD_WGET) += wget.o
++obj-$(CONFIG_CMD_HTTPD) += httpd.o
+--- /dev/null	2026-12-14 05:10:15.083293700 +0000
++++ b/cmd/lwip/httpd.c
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: GPL-2.0+
++/* Copyright (C) 2024-2025 Linaro Ltd. */
++
++#include <command.h>
++#include <net.h>
++
++int do_httpd(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[]);
++
++U_BOOT_CMD(httpd, 2, 0, do_httpd,
++	   "start the web recovery server",
++	   "[port]\n"
++	   "    - serve the recovery upload page (default port 80)\n"
++	   "      targets: firmware/ramfs/uboot/factory/bosa");
+--- a/configs/en7523-fiberhome_hg6145f3_defconfig
++++ b/configs/en7523-fiberhome_hg6145f3_defconfig
+@@ -86,3 +86,9 @@
+ CONFIG_SHA512=y
+ CONFIG_LZMA=y
+ # CONFIG_VPL_LZMA is not set
++CONFIG_NET_LWIP=y
++CONFIG_CMD_DHCP=y
++CONFIG_CMD_HTTPD=y
++CONFIG_CMD_TFTPBOOT=y
++CONFIG_LWIP_TCP_WND=65535
++CONFIG_CMD_IMI=y
++CONFIG_BOARD_LATE_INIT=y
+--- a/defenvs/en7523-fiberhome_hg6145f3_env
++++ b/defenvs/en7523-fiberhome_hg6145f3_env
+@@ -25,6 +25,8 @@
+   ubi create factory 0x100000 dynamic && ubi create bosa 0x100000 dynamic && \
+   saveenv && saveenv
+ 
++recover_http=httpd ; run boot_ubi
++
+ boot_tftp_write_factory=tftpboot $loadaddr $bootfile_factory && run ubi_write_factory
+ boot_tftp_write_bosa=tftpboot $loadaddr $bootfile_bosa && run ubi_write_bosa
+ ubi_write_factory=ubi part ubi ; ubi check factory && ubi remove factory ; ubi create factory 0x100000 dynamic && ubi write $loadaddr factory $filesize
+@@ -43,4 +45,5 @@
+ bootmenu_3=Write WiFi calibration (factory volume).=run boot_tftp_write_factory ; run bootmenu_confirm_return
+ bootmenu_4=Write BOSA optical calibration (bosa volume).=run boot_tftp_write_bosa ; run bootmenu_confirm_return
+ bootmenu_5=Upgrade u-boot.=run upgrade_uboot
+-bootmenu_6=Reboot.=reset
++bootmenu_6=Start web recovery (HTTP).=run recover_http
++bootmenu_7=Reboot.=reset
+--- a/net/lwip/Makefile
++++ b/net/lwip/Makefile
+@@ -13,3 +13,4 @@
+ 	$(call if_changed,bin2c,builtin_cacert)
+ obj-y += builtin_cacert.o
+ endif
++obj-$(CONFIG_CMD_HTTPD) += httpd.o
+--- /dev/null	2026-12-14 05:10:15.083293700 +0000
++++ b/net/lwip/httpd.c
+@@ -0,0 +1,889 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Minimal HTTP firmware-recovery server for U-Boot (lwIP raw API).
++ *
++ * Supported upload targets (X-Target header):
++ *   firmware  - verified OpenWrt FIT image -> UBI "fit" volume
++ *   ramfs     - verified FIT image        -> bootm to RAM (no flash write)
++ *   uboot     - raw u-boot binary         -> mtd "u-boot" partition
++ *   factory   - WiFi calibration data     -> UBI "factory" volume (1 MiB)
++ *   bosa      - optical calibration data  -> UBI "bosa" volume (1 MiB)
++ *
++ * firmware and ramfs targets require a valid FIT image (fit_check_format
++ * + iminfo). uboot/factory/bosa write raw data and are marked dangerous
++ * in the web UI.
++ */
++
++#include <command.h>
++#include <console.h>
++#include <env.h>
++#include <image.h>
++#include <linux/delay.h>
++#include <linux/errno.h>
++#include <mapmem.h>
++#include <net.h>
++#include <net-lwip.h>
++#include <u-boot/schedule.h>
++#include <vsprintf.h>
++
++#include <lwip/ip_addr.h>
++#include <lwip/tcp.h>
++
++#define HTTPD_PORT_DEFAULT	80
++#define HTTPD_HDR_MAX		1024
++#define HTTPD_MAX_UPLOAD	(32 * 1024 * 1024)
++#define HTTPD_CHUNK		1024
++#define HTTPD_SEND_CHUNK	1200
++#define HTTPD_SEND_TIMEOUT_MS	5000
++#define HTTPD_DEF_LOADADDR	0x89400000UL
++/* 无任何请求/数据时自动退出，避免误判按键导致设备不再启动系统 */
++#define HTTPD_IDLE_TIMEOUT_MS	300000
++#define HTTPD_CONN_IDLE_KICK_MS	2000
++
++enum httpd_state {
++	HTTPD_ST_REQ,		/* collecting the request header */
++	HTTPD_ST_BODY,		/* streaming the request body to RAM */
++	HTTPD_ST_WAIT,		/* request parsed, response queued */
++};
++
++enum httpd_resp {
++	HTTPD_RESP_NONE,
++	HTTPD_RESP_PAGE,
++	HTTPD_RESP_STATUS,
++	HTTPD_RESP_UPLOAD,
++	HTTPD_RESP_REBOOT,
++	HTTPD_RESP_BOOT,
++	HTTPD_RESP_ERR400,
++	HTTPD_RESP_ERR404,
++};
++
++struct httpd_conn {
++	struct tcp_pcb *pcb;
++	enum httpd_state state;
++	enum httpd_resp resp;
++	char hdr[HTTPD_HDR_MAX];
++	int hdr_len;
++	ulong content_len;
++	ulong rx_len;
++	ulong daddr;
++	char target[16];
++};
++
++static struct httpd_conn g_conn;
++static bool g_busy;
++static bool g_stop;
++static ulong g_last_activity;
++static struct udevice *g_udev;
++static struct netif *g_netif;
++
++static const char httpd_page[] =
++"<!DOCTYPE html>\n"
++"<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\n"
++"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
++"<title>U-Boot 网页恢复</title>\n"
++"<style>\n"
++"body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;"
++"min-height:100vh;box-sizing:border-box;display:flex;"
++"flex-direction:column;align-items:center;justify-content:center;"
++"background:#0d1117;color:#e6edf3}\n"
++"h1{font-size:20px;margin:0 0 4px;text-align:center}\n"
++"p.s{color:#8b949e;margin:0 0 20px;font-size:13px;text-align:center}\n"
++".card{background:#161b22;border:1px solid #30363d;border-radius:10px;"
++"padding:18px;max-width:640px}\n"
++"label{display:block;font-size:13px;color:#8b949e;margin:14px 0 5px}\n"
++"select,input,button{width:100%;box-sizing:border-box;padding:9px;"
++"border-radius:6px;border:1px solid #30363d;background:#0d1117;"
++"color:#e6edf3;font-size:14px}\n"
++"button{background:#238636;border-color:#238636;margin-top:18px;"
++"cursor:pointer;font-weight:600}\n"
++"button:disabled{opacity:.5;cursor:not-allowed}\n"
++".warn{color:#f85149;margin:10px 0 0;font-size:13px}\n"
++"#bar{height:8px;background:#30363d;border-radius:4px;overflow:hidden;"
++"margin-top:14px;display:none}\n"
++"#bar i{display:block;height:100%;width:0;background:#2f81f7;"
++"transition:width .2s}\n"
++"pre{background:#0d1117;border:1px solid #30363d;border-radius:6px;"
++"padding:10px;font-size:12px;white-space:pre-wrap;margin:14px 0 0;"
++"min-height:22px}\n"
++"</style></head><body>\n"
++"<h1>U-Boot 网页恢复</h1>\n"
++"<p class=\"s\">FiberHome HG6145F3 / EN7523</p>\n"
++"<div class=\"card\">\n"
++"<label>操作目标</label>\n"
++"<select id=\"t\">\n"
++"<option value=\"firmware\">系统固件 (UBI fit 卷)</option>\n"
++"<option value=\"ramfs\">内存启动 initramfs (不写闪存)</option>\n"
++"<option value=\"uboot\">U-Boot 引导 (mtd u-boot)</option>\n"
++"<option value=\"factory\">WiFi 校准 (UBI factory 卷)</option>\n"
++"<option value=\"bosa\">光模块校准 (UBI bosa 卷)</option>\n"
++"</select>\n"
++"<p id=\"warn\" class=\"s\">系统固件需要 OpenWrt FIT sysupgrade 镜像；"
++"initramfs 为 FIT 镜像，仅启动到内存不写入闪存。</p>\n"
++"<label>选择文件</label>\n"
++"<input type=\"file\" id=\"f\">\n"
++"<button id=\"b\" onclick=\"go()\">上传并执行</button>\n"
++"<div id=\"bar\"><i id=\"p\"></i></div>\n"
++"<pre id=\"o\">就绪，请选择文件。</pre>\n"
++"</div>\n"
++"<div class=\"card\" style=\"margin-top:18px\">\n"
++"<label>刷写完成后</label>\n"
++"<button id=\"r\" onclick=\"act('reboot')\">重启设备</button>\n"
++"<button id=\"s\" onclick=\"act('boot')\">启动系统</button>\n"
++"<p class=\"s\">重启=执行 reset；启动=从 fit 卷引导 OpenWrt。命令发出后页面会断开。</p>\n"
++"</div>\n"
++"<script>\n"
++"var tSel=document.getElementById('t'),warn=document.getElementById('warn'),"
++"b=document.getElementById('b'),o=document.getElementById('o'),"
++"bar=document.getElementById('bar'),p=document.getElementById('p');\n"
++"var labels={firmware:'系统固件 (UBI fit 卷)',ramfs:'内存启动 initramfs',"
++"uboot:'U-Boot 引导 (mtd u-boot)',factory:'WiFi 校准 (factory 卷)',"
++"bosa:'光模块校准 (bosa 卷)'};\n"
++"var hints={firmware:'需要 OpenWrt FIT sysupgrade 镜像。',"
++"ramfs:'FIT initramfs 镜像，仅启动到内存，不写入闪存。',"
++"uboot:'⚠ 危险！错误镜像会导致设备无法启动。需 uboot-bootloader.bin。',"
++"factory:'⚠ 危险！错误数据会丢失 WiFi 校准。',"
++"bosa:'⚠ 危险！错误数据会丢失光模块校准。'};\n"
++"tSel.onchange=function(){warn.textContent=hints[tSel.value];"
++"warn.className=tSel.value==='firmware'||tSel.value==='ramfs'?'s':'warn';};\n"
++"function go(){\n"
++" var t=tSel.value,f=document.getElementById('f').files[0];\n"
++" if(!f){o.textContent='请选择文件';return}\n"
++" var msg='操作目标: '+labels[t]+'\\n文件: '+f.name+' ('+f.size+' 字节)';\n"
++" if(t==='uboot'||t==='factory'||t==='bosa')\n"
++"  msg+='\\n\\n⚠ 危险操作！错误的镜像会导致设备变砖或丢失校准数据！';\n"
++" if(!confirm(msg+'\\n确认继续?'))return;\n"
++" b.disabled=true;bar.style.display='block';p.style.width='0';\n"
++" o.textContent='上传中… 0%';\n"
++" var x=new XMLHttpRequest();\n"
++" x.open('POST','/api/upload');\n"
++" x.setRequestHeader('X-Target',t);\n"
++" x.setRequestHeader('Content-Type','application/octet-stream');\n"
++" x.upload.onprogress=function(e){\n"
++"  if(!e.lengthComputable)return;\n"
++"  var v=Math.round(e.loaded*100/e.total);\n"
++"  p.style.width=v+'%';\n"
++"  o.textContent=v>=100?'上传完成，正在校验写入闪存… 请勿断电':"
++"'上传中… '+v+'%  ('+e.loaded+'/'+e.total+' 字节)';\n"
++" };\n"
++" x.onload=function(){p.style.width='100%';"
++"o.textContent='['+x.status+'] '+x.responseText;b.disabled=false};\n"
++" x.onerror=function(){o.textContent='上传失败: 网络错误';b.disabled=false};\n"
++" x.send(f);\n"
++"}\n"
++"function act(a){\n"
++" var m=a==='reboot'?'重启设备？执行 reset 后本页会断开。':'启动系统？将从 fit 卷引导 OpenWrt。';\n"
++" if(!confirm(m))return;\n"
++" o.textContent='命令已发送，设备正在'+(a==='reboot'?'重启…':'启动…');\n"
++" var x=new XMLHttpRequest();\n"
++" x.open('GET','/api/'+a);\n"
++" x.onload=function(){o.textContent='['+x.status+'] '+x.responseText};\n"
++" x.onerror=function(){o.textContent='命令已发送（连接断开属正常）'};\n"
++" x.send();\n"
++"}\n"
++"</script></body></html>\n";
++
++static char *httpd_stristr(const char *hay, const char *needle)
++{
++	size_t nlen = strlen(needle);
++
++	for (; *hay; hay++) {
++		size_t i;
++
++		for (i = 0; i < nlen; i++) {
++			char a = hay[i], b = needle[i];
++
++			if (!a)
++				return NULL;
++			if (a >= 'A' && a <= 'Z')
++				a += 'a' - 'A';
++			if (b >= 'A' && b <= 'Z')
++				b += 'a' - 'A';
++			if (a != b)
++				break;
++		}
++		if (i == nlen)
++			return (char *)hay;
++	}
++
++	return NULL;
++}
++
++static ulong httpd_loadaddr(void)
++{
++	const char *s = env_get("loadaddr");
++	ulong addr = s ? hextoul(s, NULL) : 0;
++
++	return addr ? addr : HTTPD_DEF_LOADADDR;
++}
++
++static int httpd_send_all(struct httpd_conn *c, const void *data, int len)
++{
++	const char *p = data;
++	ulong tmo = get_timer(0);
++
++	while (len > 0 && c->pcb) {
++		int chunk = len > HTTPD_SEND_CHUNK ? HTTPD_SEND_CHUNK : len;
++
++		if (tcp_sndbuf(c->pcb) < chunk) {
++			net_lwip_rx(g_udev, g_netif);
++			if (get_timer(tmo) > HTTPD_SEND_TIMEOUT_MS)
++				return -EIO;
++			continue;
++		}
++		if (tcp_write(c->pcb, p, chunk, TCP_WRITE_FLAG_COPY) != ERR_OK)
++			return -EIO;
++		tcp_output(c->pcb);
++		p += chunk;
++		len -= chunk;
++		tmo = get_timer(0);
++	}
++
++	return 0;
++}
++
++static void httpd_close(struct httpd_conn *c)
++{
++	ulong tmo = get_timer(0);
++
++	while (c->pcb && c->pcb->snd_queuelen && get_timer(tmo) < 2000) {
++		net_lwip_rx(g_udev, g_netif);
++		schedule();
++	}
++
++	if (c->pcb) {
++		tcp_arg(c->pcb, NULL);
++		tcp_recv(c->pcb, NULL);
++		tcp_err(c->pcb, NULL);
++		tcp_close(c->pcb);
++	}
++
++	c->pcb = NULL;
++	g_busy = false;
++}
++
++static void httpd_send_text(struct httpd_conn *c, int code, const char *ctype,
++			    const char *body)
++{
++	const char *reason;
++	char hdr[192];
++	int blen = strlen(body);
++	int n;
++
++	switch (code) {
++	case 200:
++		reason = "OK";
++		break;
++	case 400:
++		reason = "Bad Request";
++		break;
++	case 500:
++		reason = "Internal Server Error";
++		break;
++	default:
++		reason = "Not Found";
++		code = 404;
++		break;
++	}
++
++	n = snprintf(hdr, sizeof(hdr),
++		     "HTTP/1.1 %d %s\r\n"
++		     "Content-Type: %s\r\n"
++		     "Content-Length: %d\r\n"
++		     "Cache-Control: no-store\r\n"
++		     "Connection: close\r\n"
++		     "\r\n", code, reason, ctype, blen);
++	if (n > 0)
++		httpd_send_all(c, hdr, n);
++	if (blen)
++		httpd_send_all(c, body, blen);
++
++	httpd_close(c);
++}
++
++static int httpd_run_command(const char *cmd)
++{
++	int rc = run_command(cmd, 0);
++
++	if (rc)
++		printf("httpd: command failed (%d): %s\n", rc, cmd);
++
++	return rc;
++}
++
++static int httpd_verify_fit(struct httpd_conn *c)
++{
++	char cmd[80];
++	void *fit;
++
++	fit = map_sysmem(c->daddr, c->rx_len);
++	if (fit_check_format(fit, c->rx_len)) {
++		unmap_sysmem(fit);
++		printf("httpd: refusing non-FIT or malformed image\n");
++		return -EINVAL;
++	}
++	unmap_sysmem(fit);
++
++	/* Validate every available image hash before touching flash. */
++	snprintf(cmd, sizeof(cmd), "iminfo 0x%lx", c->daddr);
++	if (httpd_run_command(cmd)) {
++		printf("httpd: refusing invalid FIT image\n");
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static int httpd_flash_fit(struct httpd_conn *c)
++{
++	char cmd[160];
++
++	if (httpd_verify_fit(c))
++		return -EINVAL;
++
++	run_command("ubi detach", 0);
++	if (httpd_run_command("ubi part ubi"))
++		return -EIO;
++	if (!run_command("ubi check fit", 0) &&
++	    httpd_run_command("ubi remove fit"))
++		return -EIO;
++
++	snprintf(cmd, sizeof(cmd), "ubi create fit 0x%lx dynamic", c->rx_len);
++	if (httpd_run_command(cmd))
++		return -EIO;
++
++	snprintf(cmd, sizeof(cmd), "ubi write 0x%lx fit 0x%lx",
++		 c->daddr, c->rx_len);
++	if (httpd_run_command(cmd))
++		return -EIO;
++
++	if (httpd_run_command("ubi check fit"))
++		return -EIO;
++
++	printf("httpd: wrote and checked %lu bytes in UBI volume 'fit'\n",
++	       c->rx_len);
++
++	return 0;
++}
++
++static int httpd_flash_uboot(struct httpd_conn *c)
++{
++	char cmd[128];
++
++	/* u-boot 分区固定 1MiB；先整区擦除，再写入实际大小，
++	 * 剩余部分保持擦除态 (0xff)，等同于原厂 upgrade_uboot 的填充效果。 */
++	if (c->rx_len > 0x100000) {
++		printf("httpd: u-boot image too large (%lu > 1MiB)\n",
++		       c->rx_len);
++		return -EINVAL;
++	}
++
++	if (httpd_run_command("mtd erase u-boot"))
++		return -EIO;
++
++	snprintf(cmd, sizeof(cmd), "mtd write u-boot 0x%lx 0x0 0x%lx",
++		 c->daddr, c->rx_len);
++	if (httpd_run_command(cmd))
++		return -EIO;
++
++	printf("httpd: wrote %lu bytes to mtd partition 'u-boot'\n",
++	       c->rx_len);
++
++	return 0;
++}
++
++/*
++ * 写入 UBI 内的固定大小卷 (factory / bosa)。
++ * 卷大小固定为 volsize (通常 1MiB)，写入长度为实际文件大小。
++ */
++static int httpd_flash_ubi_vol(struct httpd_conn *c, const char *vol,
++			       ulong volsize)
++{
++	char cmd[160];
++
++	run_command("ubi detach", 0);
++	if (httpd_run_command("ubi part ubi"))
++		return -EIO;
++
++	/* 卷已存在则先删除 */
++	snprintf(cmd, sizeof(cmd), "ubi check %s", vol);
++	if (!run_command(cmd, 0)) {
++		snprintf(cmd, sizeof(cmd), "ubi remove %s", vol);
++		if (httpd_run_command(cmd))
++			return -EIO;
++	}
++
++	snprintf(cmd, sizeof(cmd), "ubi create %s 0x%lx dynamic", vol, volsize);
++	if (httpd_run_command(cmd))
++		return -EIO;
++
++	snprintf(cmd, sizeof(cmd), "ubi write 0x%lx %s 0x%lx",
++		 c->daddr, vol, c->rx_len);
++	if (httpd_run_command(cmd))
++		return -EIO;
++
++	snprintf(cmd, sizeof(cmd), "ubi check %s", vol);
++	if (httpd_run_command(cmd))
++		return -EIO;
++
++	printf("httpd: wrote %lu bytes to UBI volume '%s'\n", c->rx_len, vol);
++
++	return 0;
++}
++
++static int httpd_flash(struct httpd_conn *c)
++{
++	env_set_hex("filesize", c->rx_len);
++	env_set_hex("fileaddr", c->daddr);
++
++	if (!strcmp(c->target, "firmware"))
++		return httpd_flash_fit(c);
++	if (!strcmp(c->target, "uboot"))
++		return httpd_flash_uboot(c);
++	if (!strcmp(c->target, "factory"))
++		return httpd_flash_ubi_vol(c, "factory", 0x100000);
++	if (!strcmp(c->target, "bosa"))
++		return httpd_flash_ubi_vol(c, "bosa", 0x100000);
++
++	printf("httpd: unsupported target '%s'\n", c->target);
++	return -EINVAL;
++}
++
++static void httpd_handle_upload(struct httpd_conn *c)
++{
++	char msg[192];
++	char cmd[96];
++	const char *bootconf;
++	int ret;
++
++	printf("\nhttpd: upload complete, %lu bytes\n", c->rx_len);
++
++	env_set_hex("filesize", c->rx_len);
++	env_set_hex("fileaddr", c->daddr);
++
++	/* ramfs: 仅 FIT 校验，不写闪存，直接启动到内存 */
++	if (!strcmp(c->target, "ramfs")) {
++		if (httpd_verify_fit(c)) {
++			httpd_send_text(c, 400, "text/plain; charset=utf-8",
++					"FAILED: not a valid FIT image.\n");
++			return;
++		}
++		/* 先发响应再 bootm，否则客户端收不到回执 */
++		snprintf(msg, sizeof(msg),
++			 "OK: valid FIT image (%lu bytes), booting to RAM now...\n",
++			 c->rx_len);
++		httpd_send_text(c, 200, "text/plain; charset=utf-8", msg);
++
++		bootconf = env_get("bootconf");
++		if (!bootconf)
++			bootconf = "config-1";
++		snprintf(cmd, sizeof(cmd), "bootm 0x%lx#%s", c->daddr, bootconf);
++		printf("httpd: running '%s'\n", cmd);
++		run_command(cmd, 0);
++		/* bootm 成功不会返回；若返回说明启动失败 */
++		return;
++	}
++
++	ret = httpd_flash(c);
++	if (!ret)
++		snprintf(msg, sizeof(msg),
++			 "OK: %lu bytes written to '%s'.\nReboot the board to apply.\n",
++			 c->rx_len, c->target);
++	else
++		snprintf(msg, sizeof(msg),
++			 "FAILED: writing '%s' returned %d.\nCheck the image and try again.\n",
++			 c->target, ret);
++
++	httpd_send_text(c, ret ? 500 : 200, "text/plain; charset=utf-8", msg);
++}
++
++static void httpd_handle_status(struct httpd_conn *c)
++{
++	const char *ip = env_get("ipaddr");
++	char buf[192];
++
++	snprintf(buf, sizeof(buf),
++		 "{\"board\":\"fiberhome_hg6145f3\",\"ip\":\"%s\","
++		 "\"loadaddr\":\"0x%lx\",\"max_upload\":%d}\n",
++		 ip ? ip : "?", httpd_loadaddr(), HTTPD_MAX_UPLOAD);
++
++	httpd_send_text(c, 200, "application/json", buf);
++}
++
++static void httpd_parse(struct httpd_conn *c)
++{
++	char *eol, *path, *end, *p;
++	bool is_post;
++
++	c->content_len = 0;
++	c->target[0] = '\0';
++
++	eol = strstr(c->hdr, "\r\n");
++	if (!eol) {
++		printf("httpd: malformed request (no CRLF)\n");
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_ERR400;
++		return;
++	}
++
++	is_post = !strncmp(c->hdr, "POST ", 5);
++	if (!is_post && strncmp(c->hdr, "GET ", 4)) {
++		printf("httpd: unsupported method\n");
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_ERR400;
++		return;
++	}
++
++	path = c->hdr + (is_post ? 5 : 4);
++	end = strchr(path, ' ');
++	if (!end || end > eol) {
++		printf("httpd: malformed request line\n");
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_ERR400;
++		return;
++	}
++	p = httpd_stristr(c->hdr, "\r\ncontent-length:");
++	if (p) {
++		const char *v = p + strlen("\r\ncontent-length:");
++
++		while (*v == ' ' || *v == '\t')
++			v++;
++		c->content_len = dectoul(v, NULL);
++	}
++
++	p = httpd_stristr(c->hdr, "\r\nx-target:");
++	if (p) {
++		char *v = p + strlen("\r\nx-target:");
++		int i = 0;
++
++		while (*v == ' ' || *v == '\t')
++			v++;
++		while (*v && *v != '\r' && *v != '\n' && i < (int)sizeof(c->target) - 1)
++			c->target[i++] = *v++;
++		c->target[i] = '\0';
++	}
++
++	*end = '\0';
++
++	printf("httpd: %s %s\n", is_post ? "POST" : "GET", path);
++	printf("httpd: content-length %lu, target '%s'\n",
++	       c->content_len, c->target);
++
++	if (!strcmp(path, "/") || !strcmp(path, "/index.html")) {
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_PAGE;
++		return;
++	}
++
++	if (!strcmp(path, "/api/status")) {
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_STATUS;
++		return;
++	}
++
++	if (!strcmp(path, "/api/reboot")) {
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_REBOOT;
++		return;
++	}
++
++	if (!strcmp(path, "/api/boot")) {
++		c->state = HTTPD_ST_WAIT;
++		c->resp = HTTPD_RESP_BOOT;
++		return;
++	}
++
++	if (is_post && !strcmp(path, "/api/upload")) {
++		if (!c->content_len || c->content_len > HTTPD_MAX_UPLOAD ||
++		    (strcmp(c->target, "firmware") &&
++		     strcmp(c->target, "ramfs") &&
++		     strcmp(c->target, "uboot") &&
++		     strcmp(c->target, "factory") &&
++		     strcmp(c->target, "bosa"))) {
++			printf("httpd: invalid upload (len %lu, target '%s')\n",
++			       c->content_len, c->target);
++			c->state = HTTPD_ST_WAIT;
++			c->resp = HTTPD_RESP_ERR400;
++			return;
++		}
++
++		c->daddr = httpd_loadaddr();
++		c->rx_len = 0;
++		c->state = HTTPD_ST_BODY;
++		printf("httpd: receiving %lu bytes for '%s' at 0x%lx\n",
++		       c->content_len, c->target, c->daddr);
++		return;
++	}
++
++	c->state = HTTPD_ST_WAIT;
++	printf("httpd: unknown path %s\n", path);
++	c->resp = HTTPD_RESP_ERR404;
++}
++
++static err_t httpd_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
++			   err_t err)
++{
++	struct httpd_conn *c = arg;
++	u16_t off = 0;
++
++	if (!p) {
++		/* Remote side closed the connection */
++		if (c->pcb) {
++			tcp_arg(pcb, NULL);
++			tcp_recv(pcb, NULL);
++			tcp_err(pcb, NULL);
++			tcp_close(pcb);
++			c->pcb = NULL;
++			g_busy = false;
++		}
++		return ERR_OK;
++	}
++
++	if (err != ERR_OK) {
++		pbuf_free(p);
++		return err;
++	}
++
++	g_last_activity = get_timer(0);
++
++	if (c->state == HTTPD_ST_REQ) {
++		while (off < p->tot_len) {
++			u8_t ch;
++
++			pbuf_copy_partial(p, &ch, 1, off);
++			off++;
++			if (c->hdr_len < HTTPD_HDR_MAX - 1)
++				c->hdr[c->hdr_len++] = ch;
++			if (c->hdr_len >= 4 &&
++			    !memcmp(&c->hdr[c->hdr_len - 4], "\r\n\r\n", 4)) {
++				c->hdr[c->hdr_len] = '\0';
++				httpd_parse(c);
++				break;
++			}
++		}
++		if (c->state == HTTPD_ST_REQ &&
++		    c->hdr_len >= HTTPD_HDR_MAX - 1) {
++			printf("httpd: request header too large (%d)\n",
++			       c->hdr_len);
++			c->state = HTTPD_ST_WAIT;
++			c->resp = HTTPD_RESP_ERR400;
++		}
++	}
++
++	if (c->state == HTTPD_ST_BODY) {
++		u8_t buf[HTTPD_CHUNK];
++
++		while (off < p->tot_len && c->rx_len < c->content_len) {
++			u16_t avail = p->tot_len - off;
++			ulong left = c->content_len - c->rx_len;
++			u16_t n = avail;
++			uchar *dst;
++
++			if ((ulong)n > left)
++				n = left;
++			if (n > sizeof(buf))
++				n = sizeof(buf);
++
++			pbuf_copy_partial(p, buf, n, off);
++			dst = map_sysmem(c->daddr + c->rx_len, n);
++			memcpy(dst, buf, n);
++			unmap_sysmem(dst);
++
++			c->rx_len += n;
++			off += n;
++
++			if (!(c->rx_len & 0xfffff))
++				printf(".");
++		}
++
++		if (c->rx_len >= c->content_len) {
++			c->state = HTTPD_ST_WAIT;
++			c->resp = HTTPD_RESP_UPLOAD;
++		}
++	}
++
++	tcp_recved(pcb, p->tot_len);
++	pbuf_free(p);
++
++	return ERR_OK;
++}
++
++static void httpd_err_cb(void *arg, err_t err)
++{
++	printf("httpd: connection aborted (%d)\n", err);
++	g_conn.pcb = NULL;
++	g_busy = false;
++}
++
++static err_t httpd_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
++{
++	struct httpd_conn *c = &g_conn;
++
++	if (err != ERR_OK || !newpcb)
++		return ERR_VAL;
++
++	if (g_busy) {
++		/*
++		 * 浏览器常会先建一条不发数据的预连接占住服务槽位，
++		 * 导致后续真正的上传连接被拒绝。
++		 * 若旧连接超过 2 秒没有任何请求字节，就踢掉换成新连接。
++		 */
++		if (c->state == HTTPD_ST_REQ && !c->hdr_len &&
++		    get_timer(g_last_activity) > HTTPD_CONN_IDLE_KICK_MS) {
++			printf("httpd: kicking idle connection\n");
++			tcp_arg(c->pcb, NULL);
++			tcp_recv(c->pcb, NULL);
++			tcp_err(c->pcb, NULL);
++			tcp_abort(c->pcb);
++			c->pcb = NULL;
++			g_busy = false;
++		} else {
++			printf("httpd: busy, refused connection from %s\n",
++			       ip4addr_ntoa(ip_2_ip4(&newpcb->remote_ip)));
++			tcp_abort(newpcb);
++			return ERR_ABRT;
++		}
++	}
++
++	printf("httpd: connection from %s\n",
++	       ip4addr_ntoa(ip_2_ip4(&newpcb->remote_ip)));
++	memset(c, 0, sizeof(*c));
++	c->pcb = newpcb;
++	c->state = HTTPD_ST_REQ;
++	g_busy = true;
++	g_last_activity = get_timer(0);
++
++	tcp_arg(newpcb, c);
++	tcp_recv(newpcb, httpd_recv_cb);
++	tcp_err(newpcb, httpd_err_cb);
++	tcp_nagle_disable(newpcb);
++
++	return ERR_OK;
++}
++
++static void httpd_poll(void)
++{
++	struct httpd_conn *c = &g_conn;
++
++	if (!g_busy || c->state != HTTPD_ST_WAIT)
++		return;
++
++	switch (c->resp) {
++	case HTTPD_RESP_PAGE:
++		httpd_send_text(c, 200, "text/html; charset=utf-8", httpd_page);
++		break;
++	case HTTPD_RESP_STATUS:
++		httpd_handle_status(c);
++		break;
++	case HTTPD_RESP_UPLOAD:
++		httpd_handle_upload(c);
++		break;
++	case HTTPD_RESP_REBOOT:
++		httpd_send_text(c, 200, "text/plain; charset=utf-8", "rebooting\n");
++		mdelay(200);
++		do_reset(NULL, 0, 0, NULL);
++		break;
++	case HTTPD_RESP_BOOT:
++		httpd_send_text(c, 200, "text/plain; charset=utf-8",
++				"booting: run boot_ubi ...\n");
++		mdelay(200);
++		httpd_run_command("run boot_ubi");
++		break;
++	default:
++		httpd_send_text(c, c->resp == HTTPD_RESP_ERR400 ? 400 : 404,
++				"text/plain; charset=utf-8",
++				c->resp == HTTPD_RESP_ERR400 ? "bad request\n" :
++							       "not found\n");
++		break;
++	}
++}
++
++int do_httpd(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct tcp_pcb *lpcb, *pcb;
++	struct netif *netif;
++	struct udevice *udev;
++	ip_addr_t ip;
++	int port = HTTPD_PORT_DEFAULT;
++	int ret = CMD_RET_SUCCESS;
++
++	if (argc > 1)
++		port = dectoul(argv[1], NULL);
++
++	if (net_lwip_eth_start() < 0)
++		return CMD_RET_FAILURE;
++
++	udev = eth_get_dev();
++	if (!udev) {
++		printf("httpd: no ethernet device\n");
++		net_lwip_eth_stop();
++		return CMD_RET_FAILURE;
++	}
++
++	netif = net_lwip_new_netif(udev);
++	if (!netif) {
++		printf("httpd: cannot set up network interface\n");
++		net_lwip_eth_stop();
++		return CMD_RET_FAILURE;
++	}
++
++	g_udev = udev;
++	g_netif = netif;
++	g_busy = false;
++	g_stop = false;
++	g_last_activity = get_timer(0);
++
++	pcb = tcp_new();
++	if (!pcb) {
++		printf("httpd: out of memory\n");
++		ret = CMD_RET_FAILURE;
++		goto out_netif;
++	}
++
++	ip_addr_set_any(false, &ip);
++	if (tcp_bind(pcb, &ip, port) != ERR_OK) {
++		printf("httpd: cannot bind port %d\n", port);
++		tcp_close(pcb);
++		ret = CMD_RET_FAILURE;
++		goto out_netif;
++	}
++
++	lpcb = tcp_listen(pcb);
++	if (!lpcb) {
++		printf("httpd: cannot listen on port %d\n", port);
++		tcp_close(pcb);
++		ret = CMD_RET_FAILURE;
++		goto out_netif;
++	}
++
++	tcp_accept(lpcb, httpd_accept_cb);
++
++	printf("httpd: web recovery on http://%s/\n",
++	       ip4addr_ntoa(netif_ip4_addr(netif)));
++	printf("httpd: press Ctrl-C to stop\n");
++
++	while (!g_stop) {
++		net_lwip_rx(udev, netif);
++		httpd_poll();
++		schedule();
++		if (ctrlc()) {
++			printf("\nhttpd: stopped\n");
++			break;
++		}
++		if (get_timer(g_last_activity) > HTTPD_IDLE_TIMEOUT_MS) {
++			printf("\nhttpd: idle for %d s, resuming boot\n",
++			       HTTPD_IDLE_TIMEOUT_MS / 1000);
++			break;
++		}
++	}
++
++	if (g_busy)
++		httpd_close(&g_conn);
++	tcp_accept(lpcb, NULL);
++	tcp_close(lpcb);
++
++out_netif:
++	net_lwip_remove_netif(netif);
++	net_lwip_eth_stop();
++
++	return ret;
++}

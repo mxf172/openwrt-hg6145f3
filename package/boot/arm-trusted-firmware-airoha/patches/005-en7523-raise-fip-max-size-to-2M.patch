@@ -1,0 +1,25 @@
+--- a/plat/ecnt/en7523/include/platform_def.h
++++ b/plat/ecnt/en7523/include/platform_def.h
+@@ -202,17 +202,17 @@
+ #endif
+ #if defined(IMAGE_BL1)
+ #define PLAT_ECNT_FIP_BASE		(BL_SRAM_BASE + BL_SRAM_SIZE)
+-#define PLAT_ECNT_FIP_MAX_SIZE	(0x1F800)
++#define PLAT_ECNT_FIP_MAX_SIZE			UL(0x200000)
+ #else
+ #define PLAT_ECNT_FIP_BASE		(EN7523_MEM_BASE + UL(0x1800000))
+ #define PLAT_ECNT_MV_DATA_SIZE	UL(0x800)
+ #if defined(TCSUPPORT_TPL_SUPPORT)
+-#define PLAT_ECNT_FIP_MAX_SIZE	UL(0x1ff800)
++#define PLAT_ECNT_FIP_MAX_SIZE			UL(0x200000)
+ #else
+ #ifdef TCSUPPORT_TCBOOT_1MB_SIZE
+-#define PLAT_ECNT_FIP_MAX_SIZE	UL(0x100000)//original:7f800 
+-#else
+-#define PLAT_ECNT_FIP_MAX_SIZE	UL(0x7f800)
++#define PLAT_ECNT_FIP_MAX_SIZE			UL(0x200000)
++#else
++#define PLAT_ECNT_FIP_MAX_SIZE			UL(0x200000)
+ #endif
+ #endif
+ 

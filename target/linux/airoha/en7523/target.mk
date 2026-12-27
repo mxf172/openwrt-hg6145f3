@@ -6,7 +6,7 @@ KERNELNAME:=Image dtbs vmlinuz
 FEATURES+=source-only
 
 DEFAULT_PACKAGES += \
-	airoha-en7523-npu-firmware
+	# airoha-en7523-npu-firmware disabled
 
 define Target/Description
   Build firmware images for Airoha en7523 ARM based boards.

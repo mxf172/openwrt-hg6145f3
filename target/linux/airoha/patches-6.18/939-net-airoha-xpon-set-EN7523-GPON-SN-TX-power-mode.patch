@@ -1,0 +1,12 @@
+--- a/drivers/net/ethernet/airoha/airoha_xpon.c
++++ b/drivers/net/ethernet/airoha/airoha_xpon.c
+@@ -6369,8 +6369,9 @@
+ 	.version = airoha_en7523,
+ 	.wan_mode_mask = SCU_WAN_MODE_MASK_EN7580,
+ 	.gpon_fine_delay = DBG_DLY_FINE_INT_DEFAULT,
+ 	.gpon_rsp_time_activation = GPON_RSP_TIME_ACT_EN7523,
+ 	.gpon_idle_gem_threshold = GPON_IDLE_GEM_THLD_EN7523,
++	.gpon_sn_tx_power_mode = GPON_SN_TX_POWER_MODE_LEGACY,
+ 	.gpon_dbru_48b = true,
+ 	.gpon_reset_dbg_dly = true,
+ 	.gpon_disable_bwm_len_check = true,

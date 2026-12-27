@@ -120,8 +120,6 @@ define Trusted-Firmware-A/en7523-bl31
   NAME:=Airoha EN7523 BL31
   BUILD_SUBTARGET:=en7523
   SOC:=EN7523
-  PREBUILT:=1
-  PREBUILT_IMAGE:=$(PKG_BUILD_DIR)/plat/ecnt/blobs/en7523/bl31.bin
   DEFAULT:=y
 endef
 
@@ -177,6 +175,7 @@ define Download/atf-airoha
   URL:=https://sirherobrine23.com.br/airoha/atf-airoha.git
   PROTO:=git
   FILE:=atf-airoha-$$$$(subst -,.,$$$$(SOURCE_DATE))~$$$$(call version_abbrev,$$$$(SOURCE_VERSION)).tar.zst
+  MIRROR_HASH:=e3a5e1fab334d6b506a0242de28937d05ddc875ea3ca1ee8c9059344ed9c9b0d
   SUBDIR:=atf-airoha
 endef
 
@@ -194,31 +193,26 @@ define Download/mbedtls
   PROTO:=git
   URL:=https://github.com/Mbed-TLS/mbedtls.git
   SOURCE_VERSION:=72718dd87e087215ce9155a826ee5a66cfbe9631
-  MIRROR_HASH:=482e699edb915f8530c99f680ac69783036d96d461eebc95382d19a6064e906b
+  MIRROR_HASH:=0a9a5e7ac21d2af75686861af67792325efbd6503726401f34b8aac5e88a771a
   SUBDIR:=$(MBEDTLS_SOURCE)
 endef
 
-# atf-airoha is a thin overlay (plat/ecnt + a handful of core files), not a
-# full trusted-firmware-a checkout, so the upstream v2.10.0 tree it overlays
-# onto has to be fetched separately -- Build/Prepare/Default (driven by the
-# generic PKG_VERSION/PKG_HASH via include/trusted-firmware-a.mk) turns out
-# to be a no-op here (PKG_SOURCE_PROTO ends up already set to "git" by the
-# time that file's `ifndef PKG_SOURCE_PROTO` guard runs, so it never fills in
-# PKG_SOURCE/PKG_SOURCE_URL, and PKG_UNPACK degrades to plain `true`), so
-# fetch it explicitly instead of relying on that mechanism.
-TFA_UPSTREAM_SOURCE:=trusted-firmware-a-v2.10.0
-
-define Download/trusted-firmware-a-upstream
-  FILE:=$(TFA_UPSTREAM_SOURCE).tar.zst
-  PROTO:=git
-  URL:=https://github.com/TrustedFirmware-A/trusted-firmware-a.git
-  SOURCE_VERSION:=43be12f34a131ee6b32dbf3d954c1ab943690fad
-  SUBDIR:=$(TFA_UPSTREAM_SOURCE)
-endef
+# atf-airoha is a thin overlay (plat/ecnt + a handful of core files), so it
+# needs a pristine upstream TF-A tree underneath it.  The official v2.10
+# release tarball is fetched + hash-verified by OpenWrt's default download
+# layer (PKG_VERSION/PKG_HASH + include/trusted-firmware-a.mk sets PKG_SOURCE
+# to trusted-firmware-a-v2.10.tar.gz).  Use that directly: a second custom
+# "v2.10.0" git-archive only creates two competing tarballs for one tag.
 
 define Host/Prepare
 	$(eval $(call Download,atf-airoha-host))
 	$(TAR) -C $(HOST_BUILD_DIR) --strip-components=1 -xf $(DL_DIR)/$(FILE)
+	# The host tool generates flash_table.bin from this separate checkout, so
+	# it needs the same NAND table patches as the target build -- otherwise
+	# the BL2 shipped in the image lacks the entries the board requires.
+	grep -q TC58CVG1S3HRAIJ $(HOST_BUILD_DIR)/plat/ecnt/en7523/include/ecnt_spi_nand_flash.h || \
+		$(PATCH) -p1 -d $(HOST_BUILD_DIR) < \
+			$(CURDIR)/patches/002-nand-table-add-toshiba-tc58cvg1s3hraij.patch
 endef
 
 HOST_CFLAGS += \
@@ -244,8 +238,7 @@ define Build/Prepare
 		$(TAR) -C $(PKG_BUILD_DIR) -xf $(DL_DIR)/$(FILE)
 	)
 
-	$(eval $(call Download,trusted-firmware-a-upstream))
-	$(TAR) -C $(PKG_BUILD_DIR) --strip-components=1 -xf $(DL_DIR)/$(FILE)
+	$(TAR) -C $(PKG_BUILD_DIR) --strip-components=1 -xf $(DL_DIR)/trusted-firmware-a-v2.10.tar.gz
 
 	$(eval $(call Download,mbedtls))
 	$(TAR) -C $(PKG_BUILD_DIR) -xf $(DL_DIR)/$(FILE)
@@ -256,6 +249,13 @@ define Build/Prepare
 	$(eval $(call Download,atf-airoha))
 	$(TAR) -C $(PKG_BUILD_DIR) --strip-components=1 -xf $(DL_DIR)/$(FILE)
 	$(Build/Patch)
+
+	# BusyBox grep (Alpine/WSL) has no -P (PCRE); TF-A's mbedtls version probe
+	# uses it, so MBEDTLS_MAJOR/MINOR come back empty and MBEDTLS_CONFIG_FILE
+	# is never defined -> mbedtls headers fail to compile.  Plain grep works
+	# for this fixed-string match on every grep implementation.
+	$(SED) 's/grep -hP "define MBEDTLS_VERSION_/grep -h "define MBEDTLS_VERSION_/' \
+		$(PKG_BUILD_DIR)/drivers/auth/mbedtls/mbedtls_common.mk
 endef
 
 define Build/Compile/bl1
@@ -271,6 +271,10 @@ define Build/Compile/bl2
 		$(PKG_BUILD_DIR)/flash_table.bin \
 		$(PKG_BUILD_DIR)/flash_table.lzma
 
+	# Must clean before the first build too: on incremental rebuilds the
+	# previous IMAGE_BL23 run leaves a complete bl2 target, so TF-A's own
+	# make considers it up-to-date and skips the recipe that copies bl21.bin.
+	$(Build/Compile/Trusted-Firmware-A) clean
 	$(Build/Compile/Trusted-Firmware-A) IMAGE_BL21=1 bl2
 	test -s $(PKG_BUILD_DIR)/bl21.bin
 	test "$$$$(stat -c %s $(PKG_BUILD_DIR)/bl21.bin)" -eq 14336
@@ -284,8 +288,37 @@ define Build/Compile/bl2
 	test -s $(PKG_BUILD_DIR)/bl23.lzma
 endef
 
+# EN7523 BL31 is AArch64 while the OpenWrt target toolchain is AArch32, which
+# is why upstream shipped a prebuilt blob.  That blob does not implement the
+# ECNT SiP handlers (e.g. ECNT_SIP_AVS_HANDLE 0x82000301) that the boot loader
+# calls before starting the kernel, so build BL31 from source with a bare-metal
+# AArch64 compiler instead.
+BL31_CROSS ?= aarch64-none-elf-
+
+BL31_MAKE_FLAGS= \
+	ARCH=aarch64 \
+	CONFIG_ECNT=1 \
+	TCSUPPORT_OPENWRT=1 \
+	TCSUPPORT_BB_FIX_UNOPEN=1 \
+	$(TFA_SOC_FLAGS) \
+	TCSUPPORT_UBOOT=1 \
+	$(if $(filter EN7523,$(SOC)),TCSUPPORT_UBI_SUPPORT=1) \
+	$(if $(filter EN7523,$(SOC)),BSP_CFLAGS="$(EN7523_BSP_CFLAGS) -DEFUSE_DISABLE") \
+	$(if $(filter EN7523,$(SOC)),LDFLAGS="--no-warn-execstack") \
+	TOOLS_DIR=$(STAGING_DIR_HOST)/bin \
+	MBEDTLS_DIR=$(PKG_BUILD_DIR)/$(MBEDTLS_SOURCE)
+
 define Build/Compile/bl31
-	$(Build/Compile/Trusted-Firmware-A) bl31
+	+unset CC; \
+	$(MAKE) $(PKG_JOBS) -C $(PKG_BUILD_DIR) \
+		CROSS_COMPILE=$(BL31_CROSS) \
+		OPENSSL_DIR=$(STAGING_DIR_HOST) \
+		$(if $(DTC),DTC="$(DTC)") \
+		PLAT=$(PLAT) \
+		BUILD_STRING="OpenWrt $(PKG_VERSION_PREFIX)$(PKG_VERSION)-$(PKG_RELEASE) ($(VARIANT))" \
+		$(if $(TFA_BUILD_TIMESTAMP),BUILD_MESSAGE_TIMESTAMP='"$(TFA_BUILD_TIMESTAMP)"') \
+		$(BL31_MAKE_FLAGS) \
+		bl31
 endef
 
 define Build/Compile

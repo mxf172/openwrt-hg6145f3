@@ -17,7 +17,7 @@ struct field {
 
 static const struct field fields[] = {
 	{ XPON_ATTR_IFINDEX, "ifindex", 4 },
-	{ XPON_ATTR_MODE, "mode", 4 },
+	{ XPON_ATTR_MODE, "mode", 1 },
 	{ XPON_ATTR_AVAILABLE_MODES, "available_modes", 4 },
 	{ XPON_ATTR_REGISTRATION, "registration", 1 },
 	{ XPON_ATTR_CARRIER, "carrier", 1 },
@@ -207,7 +207,12 @@ static int inventory(struct genl_client *ctx, uc_vm_t *vm, uc_value_t **value)
 	for (it = list; it->if_index; it++) {
 		struct reply r = { .vm = vm };
 
-		ret = query(ctx, &r, XPON_CMD_GET_CAPS, it->if_index, false);
+		/*
+		 * The airoha xPON genl family implements only GET/GET_STATE/SET_MODE.
+		 * GET_CAPS has no doit handler and yields -EOPNOTSUPP, which used to
+		 * break interface auto-discovery and therefore the whole UCI apply.
+		 */
+		ret = query(ctx, &r, XPON_CMD_GET, it->if_index, false);
 		if (ret == -ENODEV)
 			continue;
 		if (ret) {
@@ -298,7 +303,11 @@ static uc_value_t *get(uc_vm_t *vm, size_t nargs, uint8_t cmd, bool dump)
 static uc_value_t *uc_##name(uc_vm_t *vm, size_t nargs) \
 { (void)nargs; return get(vm, nargs, cmd, dump); }
 
-GETTER(status, XPON_CMD_GET_STATE, false)
+/*
+ * The kernel replies to XPON_CMD_GET_STATE with a message tagged XPON_CMD_GET,
+ * which decode_reply() rejects as -EPROTO. Use GET, which both sides agree on.
+ */
+GETTER(status, XPON_CMD_GET, false)
 GETTER(capabilities, XPON_CMD_GET_CAPS, false)
 GETTER(links, XPON_CMD_LINK_GET, true)
 GETTER(endpoints, XPON_CMD_ENDPOINT_GET, true)

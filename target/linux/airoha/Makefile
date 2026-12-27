@@ -12,4 +12,11 @@ DEFAULT_PACKAGES += \
 	kmod-leds-gpio kmod-gpio-button-hotplug nand-utils \
 	xpon-agent
 
+
+define Kernel/Prepare
+	$(call Kernel/Prepare/Default)
+	$(INSTALL_DIR) $(LINUX_DIR)/firmware/airoha
+	$(INSTALL_DATA) $(TOPDIR)/target/linux/airoha/firmware/airoha/en7571_bob.bin $(LINUX_DIR)/firmware/airoha/
+endef
+
 $(eval $(call BuildTarget))

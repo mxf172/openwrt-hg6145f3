@@ -1,0 +1,38 @@
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -9602,7 +9602,7 @@
+ 	struct airoha_gdm_port *port;
+ 	struct device_node *node;
+ 	bool econet = airoha_is_econet(eth);
+-	int err, nbq, p, d = 0;
++	int err, nbq, p, d = 0, is_pon;
+ 	u32 id, max_ports = eth->soc->max_gdm_ports;
+ 
+ 	err = airoha_eth_get_port_id(eth->dev, np, 1, max_ports, &id);
+@@ -9646,7 +9646,8 @@
+ 	for_each_child_of_node(np, node) {
+ 		const __be32 *nbq_ptr;
+ 
+-		if (!of_device_is_compatible(node, "airoha,eth-port"))
++		is_pon = of_device_is_compatible(node, "airoha,eth-pon");
++		if (!is_pon && !of_device_is_compatible(node, "airoha,eth-port"))
+ 			continue;
+ 
+ 		d++;
+@@ -9661,10 +9662,12 @@
+ 		}
+ 
+ 		nbq = be32_to_cpup(nbq_ptr);
+-		err = eth->soc->ops.get_sport(port, nbq);
+-		if (err < 0) {
+-			of_node_put(node);
+-			return err;
++		if (!is_pon) {
++			err = eth->soc->ops.get_sport(port, nbq);
++			if (err < 0) {
++				of_node_put(node);
++				return err;
++			}
+ 		}
+ 
+ 		err = airoha_alloc_gdm_device(eth, port, nbq, node);

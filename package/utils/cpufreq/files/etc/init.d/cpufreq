@@ -1,0 +1,79 @@
+#!/bin/sh /etc/rc.common
+# CPU 调频设置后端：为 luci-app-cpufreq 提供策略查询与写入。
+
+START=95
+
+# 输出每个 policy 的能力，供 LuCI 页面解析（频率换算为 MHz）。
+get_policies() {
+	local d idx cpus govs freqs out first=1 sep g f
+
+	out='{'
+	for d in /sys/devices/system/cpu/cpufreq/policy*; do
+		[ -d "$d" ] || continue
+		idx=${d##*/policy}
+		freqs=$(cat "$d/scaling_available_frequencies" 2>/dev/null)
+		[ -n "$freqs" ] || continue
+
+		cpus=$(cat "$d/affected_cpus" 2>/dev/null | tr ' ' ',')
+		govs=$(cat "$d/scaling_available_governors" 2>/dev/null)
+
+		[ $first -eq 1 ] || out="$out,"
+		first=0
+		out="$out\"policy$idx\":{\"index\":$idx,\"cpus\":\"$cpus\",\"governors\":["
+
+		sep=''
+		for g in $govs; do
+			out="$out$sep\"$g\""
+			sep=','
+		done
+
+		out="$out],\"freqs\":["
+		sep=''
+		for f in $freqs; do
+			out="$out$sep$((f / 1000))"
+			sep=','
+		done
+
+		out="$out]}"
+	done
+	out="$out}"
+	echo "$out"
+}
+
+apply_settings() {
+	local d idx gov min max val
+
+	[ "$(uci -q get cpufreq.cpufreq.enabled)" = "0" ] && return 0
+
+	for d in /sys/devices/system/cpu/cpufreq/policy*; do
+		[ -d "$d" ] || continue
+		idx=${d##*/policy}
+
+		gov=$(uci -q get "cpufreq.cpufreq.governor$idx")
+		min=$(uci -q get "cpufreq.cpufreq.minfreq$idx")
+		max=$(uci -q get "cpufreq.cpufreq.maxfreq$idx")
+
+		[ -n "$gov" ] && echo "$gov" > "$d/scaling_governor" 2>/dev/null
+		# 页面上的频率以 MHz 保存，sysfs 需要 kHz
+		[ -n "$min" ] && echo "$((min * 1000))" > "$d/scaling_min_freq" 2>/dev/null
+		[ -n "$max" ] && echo "$((max * 1000))" > "$d/scaling_max_freq" 2>/dev/null
+
+		val=$(uci -q get "cpufreq.cpufreq.upthreshold$idx")
+		[ -n "$val" ] && echo "$val" > "$d/ondemand/up_threshold" 2>/dev/null
+
+		val=$(uci -q get "cpufreq.cpufreq.sdfactor$idx")
+		[ -n "$val" ] && echo "$val" > "$d/ondemand/sampling_down_factor" 2>/dev/null
+	done
+}
+
+start() {
+	apply_settings
+}
+
+reload() {
+	apply_settings
+}
+
+restart() {
+	apply_settings
+}

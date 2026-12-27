@@ -1,0 +1,96 @@
+From 7a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c Mon Sep 17 00:00:00 2001
+From: yoggedebaqi <sammi360@gmail.com>
+Date: Sun, 14 Dec 2026 12:30:00 +0800
+Subject: [PATCH] airoha: hg6145f3: enter web recovery when reset key is held
+
+Sample the HG6145F3 "reset" key during board_late_init(). If it is held
+at power on, run the HTTP recovery page instead of the installed firmware.
+Other EN7523 boards and boards without this key are not affected.
+---
+--- a/board/airoha/en7523/en7523_rfb.c
++++ b/board/airoha/en7523/en7523_rfb.c
+@@ -3,10 +3,20 @@
+  * Author: Christian Marangi <ansuelsmth@gmail.com>
+  */
+ 
++#include <asm/gpio.h>
+ #include <asm/global_data.h>
++#include <dm.h>
++#include <dm/ofnode.h>
++#include <env.h>
++#include <linux/delay.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
++/* 上电时按住该按键约 3 秒，跳过正常启动并直接进入网页恢复 */
++#define RECOVERY_KEY_LABEL	"reset"
++#define RECOVERY_KEY_SAMPLES	60	/* 60 x 50ms = 3s */
++#define RECOVERY_KEY_DELAY_MS	50
++
+ int board_init(void)
+ {
+ 	/* address of boot parameters */
+@@ -14,3 +24,61 @@
+ 
+ 	return 0;
+ }
++
++/*
++ * 读取板级 DTS 里 gpio-keys-polled 节点的 reset 按键。
++ * 连续采样多次都处于按下状态才认为用户真的按住了，避免抖动误判。
++ * 没有该节点的板子直接返回 false，不影响原有启动流程。
++ */
++static bool board_recovery_key_pressed(void)
++{
++	ofnode keys, key;
++
++	keys = ofnode_by_compatible(ofnode_null(), "gpio-keys-polled");
++	if (!ofnode_valid(keys))
++		return false;
++
++	ofnode_for_each_subnode(key, keys) {
++		const char *label = ofnode_read_string(key, "label");
++		struct gpio_desc desc;
++		bool pressed = true;
++		int i;
++
++		if (!label || strcmp(label, RECOVERY_KEY_LABEL))
++			continue;
++
++		if (gpio_request_by_name_nodev(key, "gpios", 0, &desc,
++					       GPIOD_IS_IN))
++			return false;
++
++		for (i = 0; i < RECOVERY_KEY_SAMPLES; i++) {
++			if (!dm_gpio_get_value(&desc)) {
++				pressed = false;
++				break;
++			}
++			mdelay(RECOVERY_KEY_DELAY_MS);
++		}
++
++		dm_gpio_free(desc.dev, &desc);
++
++		return pressed;
++	}
++
++	return false;
++}
++
++int board_late_init(void)
++{
++	if (strcmp(CONFIG_DEFAULT_DEVICE_TREE,
++		   "airoha/en7523-fiberhome_hg6145f3"))
++		return 0;
++
++	if (!board_recovery_key_pressed())
++		return 0;
++
++	printf("Reset key held for 3s: starting web recovery\n");
++	env_set("bootcmd", "httpd ; run boot_ubi");
++	env_set("bootdelay", "1");
++
++	return 0;
++}
+-- 
+2.55.0

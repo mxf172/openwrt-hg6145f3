@@ -49,7 +49,7 @@ LOADABLES=
 DTOVERLAY=
 DTADDR=
 
-while getopts ":A:a:c:C:D:d:e:f:i:k:l:n:o:O:v:r:s:H:" OPTION
+while getopts ":A:a:c:C:D:d:e:f:i:k:l:n:o:O:v:r:s:H:B:" OPTION
 do
 	case $OPTION in
 		A ) ARCH=$OPTARG;;
@@ -69,6 +69,7 @@ do
 		r ) ROOTFS=$OPTARG;;
 		s ) FDTADDR=$OPTARG;;
 		H ) HASH=$OPTARG;;
+		B ) BOOTARGS=$OPTARG;;
 		v ) VERSION=$OPTARG;;
 		* ) echo "Invalid option passed to '$0' (options:$*)"
 		usage;;
@@ -234,6 +235,7 @@ ${ROOTFS_NODE}
 			${FDT_PROP}
 			${LOADABLES:+loadables = ${LOADABLES};}
 			${COMPATIBLE_PROP}
+			${BOOTARGS:+bootargs = \"$BOOTARGS\";}
 			${INITRD_PROP}
 		};
 		${OVCONFIGS}

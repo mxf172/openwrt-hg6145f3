@@ -1,0 +1,11 @@
+--- a/plat/ecnt/en7523/include/platform_def.h
++++ b/plat/ecnt/en7523/include/platform_def.h
+@@ -177,7 +177,7 @@
+ #define TZRAM2_LIMIT		(TZRAM2_BASE + TZRAM2_SIZE)
+ 
+ #define	BL33_BASE			(EN7523_MEM_BASE + UL(0x1E00000))
+-#define BL33_LIMIT			(BL33_BASE + UL(0x100000))
++#define BL33_LIMIT			(BL33_BASE + UL(0x400000))
+ 
+ #ifdef TCSUPPORT_OPTEE
+ //#define BL32_BASE           (BL31_LIMIT + UL(0x1000))

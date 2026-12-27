@@ -1,0 +1,237 @@
+diff -ruN p1a/configs/en7523-zn_ax173g_defconfig p1b/configs/en7523-zn_ax173g_defconfig
+--- p1a/configs/en7523-zn_ax173g_defconfig	1970-01-01 00:00:00.000000000 +0000
++++ p1b/configs/en7523-zn_ax173g_defconfig	2026-12-14 07:12:51.191406200 +0000
+@@ -0,0 +1,89 @@
++CONFIG_ARM=y
++CONFIG_POSITION_INDEPENDENT=y
++CONFIG_GIC_V3_ITS=y
++CONFIG_SYS_ARCH_TIMER=y
++CONFIG_ARCH_AIROHA=y
++CONFIG_TEXT_BASE=0x81E00000
++CONFIG_SYS_MALLOC_F_LEN=0x4000
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_ENV_SIZE=0x4000
++CONFIG_DM_GPIO=y
++CONFIG_DEFAULT_DEVICE_TREE="airoha/en7523-zn_ax173g"
++CONFIG_SYS_BOOTM_LEN=0x04600000
++CONFIG_SYS_LOAD_ADDR=0x81800000
++CONFIG_BUILD_TARGET="u-boot.bin"
++CONFIG_FIT=y
++CONFIG_FIT_VERBOSE=y
++CONFIG_BOOTDELAY=3
++CONFIG_DEFAULT_FDT_FILE="en7523-zn_ax173g"
++CONFIG_SYS_PBSIZE=1049
++CONFIG_SYS_CONSOLE_IS_IN_ENV=y
++CONFIG_HUSH_PARSER=y
++CONFIG_SYS_PROMPT="ZN-AX173G> "
++CONFIG_SYS_MAXARGS=8
++CONFIG_CMD_BOOTZ=y
++CONFIG_CMD_BOOTMENU=y
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_XIMG is not set
++CONFIG_CMD_BIND=y
++CONFIG_CMD_BIN2MAC=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MTD=y
++CONFIG_CMD_PART=y
++# CONFIG_CMD_SETEXPR is not set
++CONFIG_CMD_TFTPPUT=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_EXT4=y
++CONFIG_CMD_FAT=y
++CONFIG_CMD_FS_GENERIC=y
++CONFIG_CMD_MTDPARTS=y
++CONFIG_CMD_LOG=y
++CONFIG_CMD_UBI=y
++CONFIG_OF_UPSTREAM=y
++CONFIG_ENV_OVERWRITE=y
++# CONFIG_ENV_IS_IN_MTD is not set
++CONFIG_ENV_IS_NOWHERE=y
++CONFIG_ENV_RELOC_GD_ENV_ADDR=y
++CONFIG_ENV_USE_DEFAULT_ENV_TEXT_FILE=y
++CONFIG_ENV_DEFAULT_ENV_TEXT_FILE="defenvs/en7523-zn_ax173g_env"
++CONFIG_ENV_VARS_UBOOT_RUNTIME_CONFIG=y
++CONFIG_IPV6=y
++CONFIG_NET_RANDOM_ETHADDR=y
++CONFIG_SYS_RX_ETH_BUFFER=8
++CONFIG_REGMAP=y
++CONFIG_BUTTON=y
++CONFIG_BUTTON_GPIO=y
++CONFIG_CLK=y
++CONFIG_DMA=y
++CONFIG_SYS_I2C_MT7621=y
++CONFIG_LED=y
++CONFIG_LED_BOOT=y
++CONFIG_LED_BLINK=y
++CONFIG_LED_SW_BLINK=y
++CONFIG_LED_GPIO=y
++# CONFIG_MMC is not set
++CONFIG_MTD=y
++CONFIG_DM_MTD=y
++CONFIG_MTD_SPI_NAND=y
++CONFIG_UBI_BLOCK=y
++CONFIG_DM_MDIO=y
++CONFIG_AIROHA_ETH=y
++CONFIG_PHY=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_AIROHA_EN7523=y
++CONFIG_RAM=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_AIROHA_SNFI_SPI=y
++# CONFIG_UBIFS_SILENCE_MSG is not set
++CONFIG_FS_SQUASHFS=y
++CONFIG_SHA512=y
++CONFIG_LZMA=y
++# CONFIG_VPL_LZMA is not set
++CONFIG_NET_LWIP=y
++CONFIG_CMD_HTTPD=y
++CONFIG_CMD_TFTPBOOT=y
++CONFIG_CMD_IMI=y
++CONFIG_BOARD_LATE_INIT=y
+diff -ruN p1a/defenvs/en7523-zn_ax173g_env p1b/defenvs/en7523-zn_ax173g_env
+--- p1a/defenvs/en7523-zn_ax173g_env	1970-01-01 00:00:00.000000000 +0000
++++ p1b/defenvs/en7523-zn_ax173g_env	2026-12-14 07:12:51.196376600 +0000
+@@ -0,0 +1,39 @@
++loadaddr=0x90000000
++ipaddr=192.168.1.1
++serverip=192.168.1.10
++bootled_pwr=green:power
++
++bootconf=config-1
++bootfile=openwrt-airoha-en7523-zn_ax173g-initramfs-kernel.bin
++sysupgradefile=openwrt-airoha-en7523-zn_ax173g-squashfs-sysupgrade.bin
++bootloaderfile=openwrt-airoha-en7523-zn_ax173g-uboot-bootloader.bin
++factoryfile=zn-ax173g-factory.bin
++
++boot_tftp=tftpboot $loadaddr $bootfile && bootm $loadaddr#$bootconf
++flash_read_openwrt=mtd read firmware $loadaddr 0 0x800000 && iminfo $loadaddr
++
++boot_openwrt=led $bootled_pwr blink 255; run flash_read_openwrt && bootm $loadaddr#$bootconf ; led $bootled_pwr on ; echo Install openwrt ; run boot_tftp
++
++upgrade_uboot=led $bootled_pwr blink 255 ; tftpboot $loadaddr ${bootloaderfile} && mtd erase bootloader && mtd write bootloader $loadaddr 0 $filesize
++
++write_firmware=mtd erase firmware 0 $filesize && mtd write firmware $loadaddr 0 $filesize
++boot_tftp_write_firmware=tftpboot $loadaddr ${sysupgradefile} && run write_firmware
++
++write_factory=mtd erase reservearea 0x4c000 0x1000 && mtd write reservearea $loadaddr 0x4c000 0x1000
++boot_tftp_write_factory=tftpboot $loadaddr $factoryfile && run write_factory
++
++recover_http=httpd ; run boot_openwrt
++
++bootcmd=run boot_openwrt
++bootdelay=3
++bootmenu_confirm_return=askenv - Press ENTER to return to menu ; bootmenu 20
++bootmenu_default=0
++bootmenu_delay=3
++bootmenu_title=( ( ( ZN-AX173G U-Boot ) ) )
++bootmenu_0=Boot system from flash.=run boot_openwrt
++bootmenu_1=Boot system via TFTP.=run boot_tftp ; run bootmenu_confirm_return
++bootmenu_2=Write system firmware via TFTP.=run boot_tftp_write_firmware ; run bootmenu_confirm_return
++bootmenu_3=Write WiFi calibration (factory) via TFTP.=run boot_tftp_write_factory ; run bootmenu_confirm_return
++bootmenu_4=Upgrade u-boot via TFTP.=run upgrade_uboot
++bootmenu_5=Start web recovery (HTTP).=run recover_http
++bootmenu_6=Reboot.=reset
+diff -ruN p1a/dts/upstream/src/arm/airoha/en7523-zn_ax173g.dts p1b/dts/upstream/src/arm/airoha/en7523-zn_ax173g.dts
+--- p1a/dts/upstream/src/arm/airoha/en7523-zn_ax173g.dts	1970-01-01 00:00:00.000000000 +0000
++++ p1b/dts/upstream/src/arm/airoha/en7523-zn_ax173g.dts	2026-12-14 07:12:51.201374100 +0000
+@@ -0,0 +1,97 @@
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++/dts-v1/;
++
++/* Bootloader installs ATF here */
++/memreserve/ 0x80000000 0x200000;
++
++#include <dt-bindings/input/linux-event-codes.h>
++#include <dt-bindings/gpio/gpio.h>
++#include "en7523.dtsi"
++
++/ {
++	model = "Zhaoneng ZN-AX173G";
++	compatible = "zhaoneng,zn-ax173g", "airoha,en7523";
++
++	aliases {
++		serial0 = &uart1;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200";
++		stdout-path = "serial0:115200n8";
++		linux,usable-memory-range = <0x80200000 0x1fe00000>;
++	};
++
++	memory@80000000 {
++		device_type = "memory";
++		reg = <0x80000000 0x20000000>;
++	};
++
++	keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		reset {
++			label = "reset";
++			linux,code = <KEY_RESTART>;
++			gpios = <&pinctrl 0 GPIO_ACTIVE_LOW>;
++			debounce-interval = <60>;
++		};
++	};
++
++	leds {
++		compatible = "gpio-leds";
++
++		/* power LED is wired active-low on this board */
++		led@11 {
++			label = "green:power";
++			gpios = <&pinctrl 11 GPIO_ACTIVE_LOW>;
++			default-state = "off";
++		};
++	};
++};
++
++&snfi {
++	status = "okay";
++};
++
++&eth {
++	status = "okay";
++};
++
++&gdm1 {
++	status = "okay";
++};
++
++&spi_nand {
++	partitions {
++		compatible = "fixed-partitions";
++		#address-cells = <1>;
++		#size-cells = <1>;
++
++		partition@0 {
++			label = "bootloader";
++			reg = <0x0000000 0x0080000>;
++		};
++
++		partition@80000 {
++			label = "romfile";
++			reg = <0x0080000 0x0040000>;
++		};
++
++		partition@c0000 {
++			label = "masterbank";
++			reg = <0x00c0000 0x1e00000>;
++		};
++
++		partition@1ec0000 {
++			label = "firmware";
++			reg = <0x1ec0000 0xbf00000>;
++		};
++
++		partition@ddc0000 {
++			label = "reservearea";
++			reg = <0xddc0000 0x240000>;
++		};
++	};
++};

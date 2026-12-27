@@ -9,3 +9,9 @@
 /etc/shinit
 /etc/sysctl.conf
 /etc/rc.local
+# With apk the conffiles database (/lib/apk/packages/*.conffiles_static) is
+# empty, so list_changed_conffiles() returns nothing and a "keep settings"
+# sysupgrade would only preserve the files listed here. Keep the whole
+# /etc/config/ directory so that user settings (PPPoE credentials in
+# /etc/config/network, dhcp, wireless, firewall, system, ...) survive.
+/etc/config/

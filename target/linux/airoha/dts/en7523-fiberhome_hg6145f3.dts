@@ -22,7 +22,7 @@
 
 	chosen {
 		rootdisk = <&firmware>;
-		bootargs = "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait";
+		bootargs = "console=ttyS0,115200 ubi.block=0,fit root=/dev/fit0 rootwait rootdelay=15 deferred_probe_timeout=5";
 		stdout-path = "serial0:115200n8";
 	};
 
@@ -128,6 +128,7 @@
 							asp_gpon_sn: asp_gpon_sn {
 								#nvmem-cell-cells = <1>;
 							};
+
 						};
 					};
 
@@ -238,8 +239,14 @@
 		compatible = "airoha,en7571";
 		reg = <0x70>;
 
-		nvmem-cells = <&en7571_bob>;
-		nvmem-cell-names = "calibration";
+		/*
+		 * 使用固件内置的本机校准数据，而不是 UBI bosa 卷。
+		 * 刷机后 bosa 卷可能为空，且上游 airoha-en7571-firmware 安装的
+		 * 校准文件名是 en7571-bob.bin（连字符），与驱动默认请求的
+		 * airoha/en7571_bob.bin（下划线）不一致，导致校准加载失败。
+		 * 这里统一从 files/lib/firmware/airoha/en7571_bob.bin 读取。
+		 */
+		firmware-name = "airoha/en7571_bob.bin";
 
 		#optical-frontend-cells = <0>;
 	};
@@ -247,18 +254,16 @@
 
 &xpon_phy {
 	status = "okay";
-
-	/* not wired on this board (the shipped DTB has no tx-disable) */
-	/delete-property/ tx-disable-gpios;
 };
 
 &xpon {
 	status = "okay";
 
-	nvmem-cells = <&asp_gpon_sn>;
+	nvmem-cells = <&asp_gpon_sn 0>;
 	nvmem-cell-names = "gpon-serial-number";
 	airoha,gpon-serial-from-mac;
-	omci-vendor-id = "HWTC";
+	omci-vendor-id = "UMTC";
+	airoha,gpon-password = [48 47 32 36 30 31 32 33 34 35];	/* "HG26012345" */
 
 	optical-frontends = <&en7571>;
 	optical-frontend-names = "pon";

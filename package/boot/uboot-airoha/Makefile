@@ -163,6 +163,17 @@ define U-Boot/en7523_fiberhome_hg6145f3
 endef
 UBOOT_TARGETS += en7523_fiberhome_hg6145f3
 
+define U-Boot/en7523_zn_ax173g
+  NAME:=Zhaoneng ZN-AX173G
+  UBOOT_IMAGE:=u-boot.bin
+  UBOOT_CONFIG:=en7523-zn_ax173g
+  BUILD_SUBTARGET:=en7523
+  BL2_IMAGE:=en7523-bl2.bin
+  BL31_IMAGE:=en7523-bl31.bin
+  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+endef
+UBOOT_TARGETS += en7523_zn_ax173g
+
 define U-Boot/en751221_reference
   NAME:=Genric en751221
   UBOOT_IMAGE:=u-boot.bin

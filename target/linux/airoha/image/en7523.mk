@@ -24,6 +24,7 @@ define Device/fiberhome_hg6145f3
   $(Device/Uboot-FitImage)
   DEVICE_VENDOR := Fiberhome
   DEVICE_MODEL := HG6145F3
+  BOOTARGS := console=ttyS0,115200 ubi.block=0,fit root=/dev/fit0 rootwait rootdelay=15 deferred_probe_timeout=5
   UBINIZE_OPTS := -E 5
   BLOCKSIZE := 128k
   PAGESIZE := 2048

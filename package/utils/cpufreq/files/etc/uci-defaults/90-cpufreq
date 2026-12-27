@@ -1,0 +1,20 @@
+#!/bin/sh
+# 首次启动时把当前 sysfs 状态写入 UCI，作为页面默认值并启用开机应用。
+
+[ -x /etc/init.d/cpufreq ] && /etc/init.d/cpufreq enable
+
+for d in /sys/devices/system/cpu/cpufreq/policy*; do
+	[ -d "$d" ] || continue
+	idx=${d##*/policy}
+
+	gov=$(cat "$d/scaling_governor" 2>/dev/null)
+	min=$(cat "$d/scaling_min_freq" 2>/dev/null)
+	max=$(cat "$d/scaling_max_freq" 2>/dev/null)
+
+	[ -n "$gov" ] && uci -q set "cpufreq.cpufreq.governor$idx=$gov"
+	[ -n "$min" ] && uci -q set "cpufreq.cpufreq.minfreq$idx=$((min / 1000))"
+	[ -n "$max" ] && uci -q set "cpufreq.cpufreq.maxfreq$idx=$((max / 1000))"
+done
+
+uci -q commit cpufreq
+exit 0

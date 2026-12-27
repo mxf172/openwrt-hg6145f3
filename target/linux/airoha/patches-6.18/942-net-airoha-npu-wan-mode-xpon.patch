@@ -1,0 +1,27 @@
+airoha: npu: report xPON WAN mode to PPE for hardware offload
+
+The PPE init message hardcodes QDMA_WAN_ETHER even on boards whose WAN
+port is an xPON (GPON/EPON) MAC. With the wrong WAN mode the NPU data
+plane does not take over ingress from the xPON MAC, so every PPPoE
+frame keeps traversing the Linux stack and the CPU stays saturated
+during traffic even though flow offloading is enabled.
+
+Set wan_mode to QDMA_WAN_PON_XDSL on xPON designs so the PPE knows the
+WAN side is served by the PON MAC and can offload the flows in
+hardware.
+
+---
+ drivers/net/ethernet/airoha/airoha_npu.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/drivers/net/ethernet/airoha/airoha_npu.c
++++ b/drivers/net/ethernet/airoha/airoha_npu.c
+@@ -571,7 +571,7 @@
+ 	ppe_data->func_type = NPU_OP_SET;
+ 	ppe_data->func_id = PPE_FUNC_SET_WAIT_HWNAT_INIT;
+ 	ppe_data->init_info.ppe_type = PPE_TYPE_L2B_IPV4_IPV6;
+-	ppe_data->init_info.wan_mode = QDMA_WAN_ETHER; /* Needs fix for xPON MAC in use */
++	ppe_data->init_info.wan_mode = QDMA_WAN_PON_XDSL; /* xPON (GPON) WAN */
+ 
+ 	err = airoha_npu_send_msg(npu, NPU_FUNC_PPE, ppe_data,
+ 				  sizeof(*ppe_data));

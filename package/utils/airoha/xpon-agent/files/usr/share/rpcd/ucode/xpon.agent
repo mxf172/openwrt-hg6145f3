@@ -339,7 +339,15 @@ function device_from_section(section) {
 
 function device_arg(request) {
 	let d = request?.args?.device;
-	return d == null || d == -1 ? device_from_section(uci_main(false)) : d;
+	if (d != null && d != -1)
+		return d;
+	let s = uci_main(false);
+	/* Prefer the netdev string: device_index() rejects integer 0 with
+	 * -EINVAL (its "&& *index" test treats 0 as unresolved), while
+	 * "pon0" resolves through if_nametoindex() to the real ifindex. */
+	if (s?.netdev)
+		return s.netdev;
+	return device_from_section(s);
 }
 
 function xpon_target(request) {
@@ -436,8 +444,11 @@ function apply_uci_section(section, device) {
 	}
 	else {
 		let error = xpon.error();
-		/* An older OMCI-only kernel remains usable without xPON inventory. */
-		if (section.netdev || (error.errno != 2 && error.errno != 19 && error.errno != 93))
+		/* OMCI 配置不依赖 xPON 状态查询；部分 Airoha 内核返回
+		 * EBADMSG 时，仍可通过 OMCI netlink 正常读取和设置配置。 */
+		if (error.errno != 74 &&
+		    (section.netdev || (error.errno != 2 && error.errno != 19 &&
+		     error.errno != 93)))
 			return xpon_failure('resolve xPON device');
 	}
 

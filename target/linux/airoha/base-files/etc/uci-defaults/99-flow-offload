@@ -1,0 +1,9 @@
+#!/bin/sh
+# 硬件流量卸载（PPE/NPU）
+# fw4 不开 flowtable 时不会下发 hardware offload 请求，PPE 永远不会初始化。
+# 原写法 (uci -q get ... || uci -q set ...) 在键已存在且值为 0 时会短路，导致永远不会被置 1。
+uci -q set firewall.@defaults[0].flow_offloading='1'
+uci -q set firewall.@defaults[0].flow_offloading_hw='1'
+uci -q commit firewall
+
+exit 0

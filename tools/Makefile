@@ -34,12 +34,12 @@ tools-y += autoconf
 tools-y += autoconf-archive
 tools-y += automake
 tools-y += bc
-tools-y += bison
+# tools-y += bison  # 使用宿主机同版本 bison
 tools-y += cmake
 tools-y += cpio
 tools-y += dosfstools
 tools-y += e2fsprogs
-tools-y += elfutils
+# tools-y += elfutils  # musl 宿主下不编译，镜像不需要
 tools-y += erofs-utils
 tools-y += expat
 tools-y += fakeroot
@@ -55,7 +55,7 @@ tools-y += m4
 tools-y += make-ext4fs
 tools-y += meson
 tools-y += missing-macros
-tools-y += mkimage
+# tools-y += mkimage  # 使用宿主机 u-boot-tools
 tools-y += mklibs
 tools-y += mtd-utils
 tools-y += mtools
@@ -239,3 +239,15 @@ tools_enabled = $(foreach tool,$(sort $(tools-y) $(tools-)),$(if $(filter $(tool
 $(eval $(call stampfile,$(curdir),tools,compile,,_$(subst $(space),,$(tools_enabled)),$(STAGING_DIR_HOST)))
 $(eval $(call stampfile,$(curdir),tools,check,$(TMP_DIR)/.build,,$(STAGING_DIR_HOST)))
 $(eval $(call subdir,$(curdir)))
+
+# 直接使用宿主机 bison（已在 staging_dir/host/bin）
+$(curdir)/bison/compile:
+	@true
+
+# 跳过 elfutils（仅 pahole/dwarves 需要）
+$(curdir)/elfutils/compile:
+	@true
+
+# 跳过 mkimage 编译（使用宿主机 2026.10 版本）
+$(curdir)/mkimage/compile:
+	@true

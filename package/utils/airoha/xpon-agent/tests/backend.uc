@@ -65,4 +65,11 @@ check(channel.config['16'] == 'legacy' && channel.config['18'] == 'legacy' &&
 before = length(channel.writes);
 api.apply.call(request());
 check(length(channel.writes) == before, 'legacy and explicit version setup remains idempotent');
+pon.fail_errno = 74;
+config.main.hardware_version = 'HV1.0.01.829';
+config.main.software_version_0 = 'V1.0.02';
+api.apply.call(request());
+check(channel.config['16'] == 'HV1.0.01.829' && channel.config['17'] == 'V1.0.02',
+	'xPON EBADMSG does not block OMCI hardware and software versions');
+pon.fail_errno = 0;
 print('Backend tests passed\n');
