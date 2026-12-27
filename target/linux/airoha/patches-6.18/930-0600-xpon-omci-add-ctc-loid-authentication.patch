@@ -1,4 +1,4 @@
-﻿From: dev <dev@local>
+From: dev <dev@local>
 Subject: [PATCH] net: xpon: omci: add CTC LOID authentication (ME 65530)
 
 China Telecom/Unicom GPON lines authenticate an ONU with a 24 byte
