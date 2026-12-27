@@ -298,8 +298,13 @@ endef
 # EN7523 BL31 is AArch64 while the OpenWrt target toolchain is AArch32, which
 # is why upstream shipped a prebuilt blob.  That blob does not implement the
 # ECNT SiP handlers (e.g. ECNT_SIP_AVS_HANDLE 0x82000301) that the boot loader
-# calls before starting the kernel, so build BL31 from source with a bare-metal
-# AArch64 compiler instead.
+# calls before starting the kernel, so build BL31 from source instead.
+#
+# BL31_CROSS has to name an AArch64 compiler that can build bare metal code.
+# The Arm GNU aarch64-none-elf toolchain is the natural choice but the tree
+# does not ship it, so the value stays overridable: the CI passes
+# BL31_CROSS=aarch64-linux-gnu- (Ubuntu's gcc-aarch64-linux-gnu), which TF-A
+# accepts since it links with -nostdlib and its own linker script.
 BL31_CROSS ?= aarch64-none-elf-
 
 BL31_MAKE_FLAGS= \

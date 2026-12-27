@@ -34,7 +34,17 @@ jobs:
             libncurses-dev libssl-dev libelf-dev python3 python3-setuptools \
             rsync unzip zlib1g-dev file wget curl xsltproc qemu-utils swig \
             ccache time nodejs u-boot-tools device-tree-compiler bc \
-            libtool-bin autoconf automake pkg-config subversion
+            libtool-bin autoconf automake pkg-config subversion \
+            gcc-aarch64-linux-gnu
+
+      # EN7523 is an AArch64 SoC booted with a 32-bit OpenWrt target, so BL31
+      # cannot be built with TARGET_CROSS. The package defaults to the Arm GNU
+      # aarch64-none-elf prefix; use the distro cross compiler instead and pass
+      # that prefix down to the package build.
+      - name: Verify BL31 cross compiler
+        run: |
+          aarch64-linux-gnu-gcc --version | head -n1
+          aarch64-linux-gnu-ld --version | head -n1
 
       # The tree ships tools/bison disabled and expects the host bison of the
       # same version, but rules.mk still points BISON_PKGDATADIR at
@@ -82,9 +92,9 @@ jobs:
       - name: Build firmware
         run: |
           set -o pipefail
-          make -j"$(nproc)" V=s 2>&1 | tee build.log || {
+          make -j"$(nproc)" V=s BL31_CROSS=aarch64-linux-gnu- 2>&1 | tee build.log || {
             echo "parallel build failed, retrying single threaded"
-            make -j1 V=s 2>&1 | tee -a build.log
+            make -j1 V=s BL31_CROSS=aarch64-linux-gnu- 2>&1 | tee -a build.log
           }
 
       - name: List images
