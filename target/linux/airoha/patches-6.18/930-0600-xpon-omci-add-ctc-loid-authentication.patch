@@ -200,7 +200,7 @@ index dbdc396..117bcbd 100644
  #define STANDARD_ACTIONS (OMCI_ME_ACTION_GET | OMCI_ME_ACTION_SET)
  #define OLT_CREATED_ACTIONS (OMCI_ME_ACTION_CREATE | OMCI_ME_ACTION_DELETE | \
  			     OMCI_ME_ACTION_GET | OMCI_ME_ACTION_SET)
-@@ -632,6 +645,18 @@ static const struct omci_attr_desc omci_attribute_attrs[] = {
+@@ -632,6 +645,21 @@ static const struct omci_attr_desc omci_attribute_attrs[] = {
  	  .attrs = (_attrs), .num_attrs = ARRAY_SIZE(_attrs) }
  
  static const struct omci_me_desc omci_me_descs[] = {
