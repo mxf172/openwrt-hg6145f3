@@ -1,0 +1,46 @@
+From: dev <dev@local>
+Subject: [PATCH] net: xpon: omci: report the VEIP alone on CTC/Huawei lines
+
+A stock VEIP-mode ONU on a China Unicom Huawei line reports one virtual
+Ethernet interface point and no Ethernet UNIs, and the OLT then creates three
+WAN services against it: VLAN 11/14 on GEM 203, VLAN 12 on GEM 267 and VLAN 13
+on GEM 331.  The internet service, the one PPPoE needs, is the second of them.
+
+This agent reported four Ethernet UNIs, so the OLT created a bridge port per
+UNI and only bound the first GEM interworking TP: VLAN 11/14 on GEM 203.  No
+GEM 267 interworking TP was ever created, so a PADI tagged VLAN 12 left on GEM
+203 and the OLT dropped it - the line never received a PADO.
+
+Report the VEIP only, so the OLT provisions the WAN services the way it does
+for a stock VEIP ONU.  uni_count still overrides the count, and now accepts 0
+so the old topology can be restored without a rebuild.
+
+diff --git a/net/xpon/omci/agent.c b/net/xpon/omci/agent.c
+--- a/net/xpon/omci/agent.c
++++ b/net/xpon/omci/agent.c
+@@ -1915,5 +1915,12 @@ static void omci_agent_config_init(struct omci_device *odev)
+ 	agent->voice_calls = 0;
+ 	INIT_DELAYED_WORK(&agent->reboot_work, omci_agent_reboot_work);
+-	agent->config.uni_count = 4;
++	/*
++	 * A CTC/Huawei OLT places the WAN services against the UNIs the ONU
++	 * reports and stops creating GEM interworking TPs once the first one
++	 * is bound, so advertising four Ethernet UNIs leaves the internet GEM
++	 * (VLAN 12 on GEM 267) unprovisioned.  Report the VEIP alone, the way
++	 * a stock VEIP-mode ONU on this line does; uni_count still overrides.
++	 */
++	agent->config.uni_count = 0;
+ 	agent->config.onu_type = OMCI_ONU_TYPE_HGU;
+ 	agent->config.onu_type_source = OMCI_CONFIG_SOURCE_DEFAULT;
+@@ -5192,8 +5199,8 @@ int omci_agent_config_set(struct omci_device *odev, u16 key,
+ 		} else if (key == OMCI_CONFIG_UNI_COUNT) {
+-			if (xpon_device_uni_count(odev->xpon) &&
+-			    scalar != xpon_device_uni_count(odev->xpon)) {
++			if (scalar && xpon_device_uni_count(odev->xpon) &&
++			    scalar != xpon_device_uni_count(odev->xpon)) {
+ 				ret = -EINVAL;
+ 				break;
+ 			}
+-			scalar = clamp_t(u8, scalar, 1, 16);
++			scalar = clamp_t(u8, scalar, 0, 16);
+ 			changed = agent->config.uni_count != scalar;
