@@ -51,7 +51,25 @@
 		led_power: led@11 {
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_POWER;
-			gpios = <&pinctrl 11 GPIO_ACTIVE_HIGH>;
+			/*
+			 * 实测：brightness=1（输出高）时电源灯熄灭，
+			 * brightness=0（输出低）时点亮，故为低电平有效。
+			 */
+			gpios = <&pinctrl 11 GPIO_ACTIVE_LOW>;
+		};
+
+		/* 面板“上网”灯：偏移 1，低电平点亮 */
+		led@1 {
+			label = "internet";
+			gpios = <&pinctrl 1 GPIO_ACTIVE_LOW>;
+		};
+
+		/* 面板“光信号”红灯：偏移 3，低电平点亮；
+		 * 光功率正常时不应点亮，故默认关闭。 */
+		led@3 {
+			label = "pon-signal:red";
+			gpios = <&pinctrl 3 GPIO_ACTIVE_LOW>;
+			default-state = "off";
 		};
 
 		led@4 {
@@ -70,6 +88,13 @@
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_WLAN_2GHZ;
 			gpios = <&pinctrl 6 GPIO_ACTIVE_LOW>;
+		};
+
+		led@7 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_USB;
+			function-enumerator = <2>;
+			gpios = <&pinctrl 7 GPIO_ACTIVE_LOW>;
 		};
 
 		led@27 {
@@ -293,23 +318,29 @@
 	status = "okay";
 };
 
+/*
+ * 实测面板丝印与交换机端口顺序相反：
+ *   面板 LAN1 <-> port4/phy4，面板 LAN2 <-> port3/phy3
+ *   面板 LAN3 <-> port2/phy2，面板 LAN4 <-> port1/phy1
+ * 因此这里的 label 按反转关系填写，使软件口名与面板丝印一致。
+ */
 &gsw_port1 {
-	label = "lan1";
+	label = "lan4";
 	status = "okay";
 };
 
 &gsw_port2 {
-	label = "lan2";
-	status = "okay";
-};
-
-&gsw_port3 {
 	label = "lan3";
 	status = "okay";
 };
 
+&gsw_port3 {
+	label = "lan2";
+	status = "okay";
+};
+
 &gsw_port4 {
-	label = "lan4";
+	label = "lan1";
 	status = "okay";
 };
 
