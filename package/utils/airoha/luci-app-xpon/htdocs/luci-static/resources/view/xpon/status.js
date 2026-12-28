@@ -1,237 +1,87 @@
-'use strict';
-'require view';
-'require poll';
-'require dom';
-'require xpon.rpc as xpon';
+'use strict';'require view';'require poll';'require dom';'require xpon.rpc as xpon';
 
-var DASHBOARD_CSS = [
-	'.xpon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:16px 0}',
-	'.xpon-card{background:var(--background-color-high,#fff);border:1px solid var(--border-color-medium,#e0e0e0);border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.06)}',
-	'.xpon-card h3{margin:0 0 10px;font-size:15px;font-weight:600;border-bottom:1px solid var(--border-color-light,#eee);padding-bottom:8px}',
-	'.xpon-kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;line-height:1.5}',
-	'.xpon-kv>span:first-child{color:var(--text-color-medium,#666);white-space:nowrap}',
-	'.xpon-kv>span:last-child{font-weight:500;text-align:right;word-break:break-all}',
-	'.xpon-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:12px;color:#fff;margin-top:12px}',
-	'.xpon-hero.ok{background:linear-gradient(120deg,#1d8a4b,#2ea86a)}',
-	'.xpon-hero.warn{background:linear-gradient(120deg,#b97a12,#e0a93c)}',
-	'.xpon-hero.bad{background:linear-gradient(120deg,#b3362b,#d95b4c)}',
-	'.xpon-hero h2{margin:0;font-size:22px;font-weight:600;color:#fff}',
-	'.xpon-hero p{margin:6px 0 0;opacity:.92;font-size:13px}',
-	'.xpon-hero .xpon-state{font-size:26px;font-weight:700;letter-spacing:.5px}',
-	'.xpon-badge{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;line-height:1.7}',
-	'.xpon-badge.ok{background:#e2f4e8;color:#1d7a41}',
-	'.xpon-badge.warn{background:#fdf1d8;color:#9c6709}',
-	'.xpon-badge.bad{background:#fbe4e0;color:#b3362b}',
-	'.xpon-badge.info{background:#e3ecfb;color:#2a53a0}',
-	'.xpon-note{font-size:12px;color:var(--text-color-medium,#666);margin:8px 0 0;line-height:1.6}',
-	'.xpon-section-title{margin:22px 0 8px;font-size:16px;font-weight:600}'
-].join('\n');
+var DASHBOARD_CSS=['.xpon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:16px 0}','.xpon-card{background:var(--background-color-high,#fff);border:1px solid var(--border-color-medium,#e0e0e0);border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.06)}','.xpon-card h3{margin:0 0 10px;font-size:15px;font-weight:600;border-bottom:1px solid var(--border-color-light,#eee);padding-bottom:8px}','.xpon-kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;line-height:1.5}','.xpon-kv>span:first-child{color:var(--text-color-medium,#666);white-space:nowrap}','.xpon-kv>span:last-child{font-weight:500;text-align:right;word-break:break-all}','.xpon-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:12px;color:#fff;margin-top:12px}','.xpon-hero.ok{background:linear-gradient(120deg,#1d8a4b,#2ea86a)}','.xpon-hero.warn{background:linear-gradient(120deg,#b97a12,#e0a93c)}','.xpon-hero.bad{background:linear-gradient(120deg,#b3362b,#d95b4c)}','.xpon-hero h2{margin:0;font-size:22px;font-weight:600;color:#fff}','.xpon-hero p{margin:6px 0 0;opacity:.92;font-size:13px}','.xpon-hero .xpon-state{font-size:26px;font-weight:700;letter-spacing:.5px}','.xpon-badge{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;line-height:1.7}','.xpon-badge.ok{background:#e2f4e8;color:#1d7a41}','.xpon-badge.warn{background:#fdf1d8;color:#9c6709}','.xpon-badge.bad{background:#fbe4e0;color:#b3362b}','.xpon-badge.info{background:#e3ecfb;color:#2a53a0}','.xpon-note{font-size:12px;color:var(--text-color-medium,#666);margin:8px 0 0;line-height:1.6}','.xpon-section-title{margin:22px 0 8px;font-size:16px;font-weight:600}'].join('\n');
 
-function text(value) {
-	return (value == null || value === '') ? '-' : String(value);
-}
+function text(value){return (value==null||value==='')?'-':String(value);}
+function badge(label,kind){return E('span',{'class':'xpon-badge '+(kind||'info')},label);}
+function kv(label,value){return E('div',{'class':'xpon-kv'},[E('span',{},label),E('span',{},value)]);}
+function card(title,rows,note){var children=[E('h3',{},title)].concat(rows);if(note)children.push(E('p',{'class':'xpon-note'},note));return E('div',{'class':'xpon-card'},children);}
+function table(headers,items,fields){var rows=[E('tr',{},headers.map(function(h){return E('th',{},h);}))];items.forEach(function(item){rows.push(E('tr',{},fields.map(function(f){var v=item[f];return E('td',{},(typeof v==='object'&&v!==null)?v:text(v));})));});if(!items.length)rows.push(E('tr',{},[E('td',{colspan:headers.length},'暂无对象')]));return E('table',{'class':'table'},rows);}
 
-function flag(value) {
-	if (value == null)
-		return badge(_('Unknown'), 'info');
-	return badge(value ? _('Yes') : _('No'), value ? 'ok' : 'bad');
-}
+function hexBytes(hex){var out=[];if(typeof hex!=='string')return out;hex=hex.replace(/[^0-9a-fA-F]/g,'');for(var i=0;i+1<hex.length;i+=2)out.push(parseInt(hex.substr(i,2),16));return out;}
+function bytesToText(bytes){var s='';for(var i=0;i<bytes.length;i++){if(bytes[i]===0)break;s+=String.fromCharCode(bytes[i]);}return s;}
+function fmtTemp(c){return (c==null)?'-':c.toFixed(2)+' °C';}
+function uwToDbm(uw){return (uw==null||uw<=0)?null:10*Math.log(uw/1000)/Math.LN10;}
+function fmtPower(uw){var dbm=uwToDbm(uw);return (dbm==null)?'-':(dbm>=0?'+':'')+dbm.toFixed(2)+' dBm';}
+function powerBadge(uw){var dbm=uwToDbm(uw);if(dbm==null)return badge('无光','bad');if(dbm<-30)return badge('光功率过低','bad');if(dbm<-27)return badge('偏弱','warn');return null;}
+function flag(value){if(value==null)return badge('未知','info');return badge(value?'是':'否',value?'ok':'bad');}
 
-function badge(label, kind) {
-	return E('span', { 'class': 'xpon-badge ' + (kind || 'info') }, label);
-}
+function safe(fn){return fn().then(function(v){return{value:v};}).catch(function(e){return{error:e&&e.message?e.message:String(e)};});}
 
-function kv(label, value) {
-	return E('div', { 'class': 'xpon-kv' }, [
-		E('span', {}, label),
-		E('span', {}, value)
-	]);
-}
+function snapshot(){return safe(xpon.ponStatus).then(function(pon){var netdev=pon.value&&pon.value.netdev;var jobs={pon:Promise.resolve(pon),optical:safe(function(){return xpon.optical();}),ethernet:safe(function(){return xpon.ethernetPorts();}),endpoints:safe(function(){return xpon.endpoints(netdev);}),unis:safe(function(){return xpon.unis(netdev);}),omci:safe(function(){return xpon.status(0);}),serial:safe(function(){return xpon.configGet(0,'serial');}),vendor:safe(function(){return xpon.configGet(0,'vendor-id');}),equipment:safe(function(){return xpon.configGet(0,'equipment-id');}),loid:safe(function(){return xpon.configGet(0,'loid');}),loidMe:safe(function(){return xpon.mibGet(0,65530,0);}),mib:safe(function(){return xpon.mibList(0);})};var keys=Object.keys(jobs);return Promise.all(keys.map(function(k){return jobs[k];})).then(function(values){var out={};keys.forEach(function(k,i){out[k]=values[i];});return out;});});}
 
-function card(title, rows, note) {
-	var children = [ E('h3', {}, title) ].concat(rows);
-	if (note)
-		children.push(E('p', { 'class': 'xpon-note' }, note));
-	return E('div', { 'class': 'xpon-card' }, children);
-}
+function hero(data){var pon=data.pon.value||{};var reg=text(pon.registration_name);var kind='warn';if(/O5|operational/i.test(reg))kind='ok';else if(/O1|down|unavailable|unknown/i.test(reg))kind='bad';return E('div',{'class':'xpon-hero '+kind},[E('div',{},[E('h2',{},'GPON 运行状态'),E('p',{},'%s · %s · %s'.format(text(pon.netdev),text(pon.mode_name),text(pon.onu_type_name)))]),E('div',{'class':'xpon-state'},reg)]);}
 
-function table(headers, items, fields) {
-	var rows = [ E('tr', {}, headers.map(function(h) { return E('th', {}, h); })) ];
-	items.forEach(function(item) {
-		rows.push(E('tr', {}, fields.map(function(f) {
-			var v = item[f];
-			return E('td', {}, (typeof v === 'object' && v !== null) ? v : text(v));
-		})));
-	});
-	if (!items.length)
-		rows.push(E('tr', {}, [ E('td', { colspan: headers.length }, _('No objects reported')) ]));
-	return E('table', { 'class': 'table' }, rows);
-}
+function loidAuthText(status,registered){if(status===1)return badge('已认证','ok');if(status===2)return badge('OLT 侧未配置 LOID','bad');if(status===3)return badge('LOID 密码错误','bad');if(status===4)return badge('LOID 冲突','bad');if(status>4)return badge('认证失败','bad');if(registered)return badge('已认证（PON 已注册）','ok');if(status===0)return badge('尚未认证','warn');return badge('未知','info');}
 
-function hexBytes(hex) {
-	var out = [];
-	if (typeof hex !== 'string')
-		return out;
-	hex = hex.replace(/[^0-9a-fA-F]/g, '');
-	for (var i = 0; i + 1 < hex.length; i += 2)
-		out.push(parseInt(hex.substr(i, 2), 16));
-	return out;
-}
+function cards(data){var pon=data.pon.value||{};var omci=data.omci.value||{};var opt=data.optical.value||{};var eth=self_ether(data);var loidBytes=hexBytes(data.loidMe.value&&data.loidMe.value.data);var loidFromMe=loidBytes.length>=41?bytesToText(loidBytes.slice(4,28)):'';var loidStatus=loidBytes.length>=41?loidBytes[40]:null;var loidValue=(data.loid.value&&data.loid.value.value)||loidFromMe;var registered=/operational/i.test(String(pon.registration_name||''));
 
-function bytesToText(bytes) {
-	var s = '';
-	for (var i = 0; i < bytes.length; i++) {
-		if (bytes[i] === 0)
-			break;
-		s += String.fromCharCode(bytes[i]);
+var rxBadge=powerBadge(opt.rx_uw);
+var link=card('光路',[
+ kv('光模块温度',fmtTemp(opt.temperature_c)),
+ kv('发送光功率',fmtPower(opt.tx_uw)),
+ kv('接收光功率',E('span',{},[fmtPower(opt.rx_uw),rxBadge?E('span',{},[' ',rxBadge]):''])),
+ kv('PON 模式',text(pon.mode_name)),
+ kv('以太网 UNI',String(eth.length)+' 个')
+]);
+
+var identity=card('ONU 身份标识',[kv('GPON SN (hex)',text(data.serial.value&&data.serial.value.value)),kv('厂商 ID',text(data.vendor.value&&data.vendor.value.value)),kv('设备型号',text(data.equipment.value&&data.equipment.value.value)),kv('ONU 类型',text(pon.onu_type_name))],'身份字段在「参数配置」中修改；留空时沿用设备树、NVMEM 或驱动提供的值。');
+
+var loidRows=[kv('LOID',text(loidValue)),kv('LOID 认证',loidAuthText(loidStatus,registered))];
+var loidNote;
+if(!loidValue)loidNote='未配置 LOID。联通/电信采用 LOID 认证的线路需要填写 24 位 LOID，LOID 密码可留空。';
+else if(registered)loidNote='PON 已注册到 O5；LOID 认证由 OLT 在注册阶段完成，ME 65530 未被查询时以注册状态为准。';
+else if(loidStatus==null)loidNote='OLT 尚未查询 CTC LOID 认证对象（ME 65530）。';
+var loid=card('LOID 认证（CTC ME 65530）',loidRows,loidNote);
+
+var session=card('OMCI 会话',[kv('OMCI 状态',text(omci.state_name||omci.state)),kv('ONU-ID',text(omci.onu_id)),kv('MIB 同步',text(omci.mib_sync)),kv('代理运行中',flag(omci.agent_operational)),kv('收发报文',('%s / %s').format(text(omci.rx_packets),text(omci.tx_packets)))]);
+
+return E('div',{'class':'xpon-grid'},[link,identity,loid,session]);}
+
+/* 业务 VLAN 功能说明：按运营商常见规划给出注释，未知 VLAN 标注为未知业务 */
+var VLAN_NAMES={11:'管理（TR-069 / ACS）',12:'网络连接（上网 / PPPoE）',13:'IPTV 组播',14:'语音（VoIP）'};
+
+function vlanName(vid){return VLAN_NAMES[vid]||'未知业务';}
+
+/* 从 OMCI MIB 汇总 OLT 下发的业务 VLAN：
+ *   ME 84  VLAN tagging filter data —— 每个 UNI 的上行 VLAN 过滤表
+ *   ME 171 Extended VLAN tagging operation —— 扩展 VLAN 规则的匹配 VLAN
+ * vid 4096 表示“任意 VLAN”，不作为具体业务显示。 */
+function vlanRows(data){
+	var objs=(data.mib&&data.mib.value)||[];
+	var map={};
+	function add(vid,src){
+		if(!vid||vid===4096)return;
+		if(!map[vid])map[vid]={vid:vid,src:{}};
+		map[vid].src[src]=1;
 	}
-	return s;
-}
-
-function loidAuthText(status) {
-	switch (status) {
-	case 1: return badge(_('Accepted'), 'ok');
-	case 2: return badge(_('LOID not provisioned on OLT'), 'bad');
-	case 3: return badge(_('LOID password mismatch'), 'bad');
-	case 4: return badge(_('LOID conflict'), 'bad');
-	case 0: return badge(_('Not authenticated yet'), 'warn');
-	default: return badge(_('Unknown'), 'info');
-	}
-}
-
-function safe(fn) {
-	return fn().then(function(v) { return { value: v }; })
-		.catch(function(e) { return { error: e && e.message ? e.message : String(e) }; });
-}
-
-function snapshot() {
-	return safe(xpon.ponStatus).then(function(pon) {
-		var netdev = pon.value && pon.value.netdev;
-		var jobs = {
-			pon: Promise.resolve(pon),
-			endpoints: safe(function() { return xpon.endpoints(netdev); }),
-			unis: safe(function() { return xpon.unis(netdev); }),
-			omci: safe(function() { return xpon.status(0); }),
-			serial: safe(function() { return xpon.configGet(0, 'serial'); }),
-			vendor: safe(function() { return xpon.configGet(0, 'vendor-id'); }),
-			equipment: safe(function() { return xpon.configGet(0, 'equipment-id'); }),
-			loid: safe(function() { return xpon.configGet(0, 'loid'); }),
-			loidMe: safe(function() { return xpon.mibGet(0, 65530, 0); })
-		};
-		var keys = Object.keys(jobs);
-		return Promise.all(keys.map(function(k) { return jobs[k]; })).then(function(values) {
-			var out = {};
-			keys.forEach(function(k, i) { out[k] = values[i]; });
-			return out;
-		});
+	objs.forEach(function(o){
+		if(Number(o.class_id)===84&&o.vlan_filter&&Array.isArray(o.vlan_filter.entries))
+			o.vlan_filter.entries.forEach(function(e){add(Number(e.vid),'ME84 / UNI '+o.entity_id);});
+		if(Number(o.class_id)===171&&o.extended_vlan&&Array.isArray(o.extended_vlan.rules))
+			o.extended_vlan.rules.forEach(function(r){add(Number(r.filter_outer_vid),'ME171 / 实例 '+o.entity_id);});
 	});
+	return Object.keys(map).map(function(k){return map[k];}).sort(function(a,b){return a.vid-b.vid;});
 }
 
-function hero(data) {
-	var pon = data.pon.value || {};
-	var reg = text(pon.registration_name);
-	var kind = 'warn';
-	if (/O5|operational/i.test(reg))
-		kind = 'ok';
-	else if (/O1|down|unavailable|unknown/i.test(reg) || pon.los === true || pon.los === 1)
-		kind = 'bad';
+function runtime(data){var nodes=[hero(data),cards(data)];if(data.pon.error)nodes.unshift(E('div',{'class':'alert-message warning'},'无法读取 GPON 运行状态：%s'.format(data.pon.error)));
+var vlans=vlanRows(data);
+nodes.push(E('h3',{'class':'xpon-section-title'},'已获取业务 VLAN'));
+nodes.push(E('p',{'class':'xpon-note'},'以下 VLAN 由 OLT 通过 OMCI 下发：ME 84 为 UNI 的 VLAN 过滤表，ME 171 为扩展 VLAN 规则；“任意 VLAN（4096）”不列出。'));
+if(vlans.length)
+	nodes.push(table(['VLAN ID','功能说明','来源'],vlans.map(function(v){return {vid:v.vid,name:vlanName(v.vid),src:Object.keys(v.src).join('，')};}),['vid','name','src']));
+else
+	nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
+return E('div',{},nodes);}
 
-	return E('div', { 'class': 'xpon-hero ' + kind }, [
-		E('div', {}, [
-			E('h2', {}, _('xPON Status')),
-			E('p', {}, '%s · %s · %s'.format(text(pon.netdev), text(pon.mode_name), text(pon.onu_type_name)))
-		]),
-		E('div', { 'class': 'xpon-state' }, reg)
-	]);
-}
-
-function cards(data) {
-	var pon = data.pon.value || {};
-	var omci = data.omci.value || {};
-	var loidBytes = hexBytes(data.loidMe.value && data.loidMe.value.data);
-	var loidFromMe = loidBytes.length >= 41 ? bytesToText(loidBytes.slice(4, 28)) : '';
-	var loidStatus = loidBytes.length >= 41 ? loidBytes[40] : null;
-	var loidValue = (data.loid.value && data.loid.value.value) || loidFromMe;
-
-	var link = card(_('Optical link'), [
-		kv(_('Loss of signal'), flag(pon.los)),
-		kv(_('Signal detected'), flag(pon.signal_detect)),
-		kv(_('Carrier'), flag(pon.carrier)),
-		kv(_('PON mode'), text(pon.mode_name)),
-		kv(_('Ethernet UNIs'), text(pon.uni_count))
-	]);
-
-	var identity = card(_('ONU identity'), [
-		kv(_('GPON serial number'), text(data.serial.value && data.serial.value.value)),
-		kv(_('Vendor ID'), text(data.vendor.value && data.vendor.value.value)),
-		kv(_('Equipment ID'), text(data.equipment.value && data.equipment.value.value)),
-		kv(_('ONU type'), text(pon.onu_type_name))
-	], _('Identity fields are edited in Configuration. Empty fields keep the value supplied by the device tree, NVMEM or driver.'));
-
-	var loidRows = [
-		kv(_('LOID'), text(loidValue)),
-		kv(_('LOID authentication'), loidAuthText(loidStatus))
-	];
-	var loidNote;
-	if (!loidValue)
-		loidNote = _('No LOID configured. China Unicom/Telecom lines that authenticate with LOID need the 24 character LOID from your ISP; the optional LOID password can stay empty.');
-	else if (loidStatus == null)
-		loidNote = _('The OLT has not queried the CTC LOID authentication object (OMCI ME 65530) yet.');
-	var loid = card(_('LOID authentication (CTC ME 65530)'), loidRows, loidNote);
-
-	var session = card(_('OMCI session'), [
-		kv(_('OMCI state'), text(omci.state_name || omci.state)),
-		kv(_('ONU-ID'), text(omci.onu_id)),
-		kv(_('MIB synchronisation'), text(omci.mib_sync)),
-		kv(_('Agent operational'), flag(omci.agent_operational)),
-		kv(_('Frames received / sent'), '%s / %s'.format(text(omci.rx_packets), text(omci.tx_packets)))
-	]);
-
-	return E('div', { 'class': 'xpon-grid' }, [ link, identity, loid, session ]);
-}
-
-function runtime(data) {
-	var nodes = [ hero(data), cards(data) ];
-
-	if (data.pon.error)
-		nodes.unshift(E('div', { 'class': 'alert-message warning' },
-			_('Unable to read xPON runtime state: %s').format(data.pon.error)));
-
-	nodes.push(E('h3', { 'class': 'xpon-section-title' }, _('Endpoints')));
-	nodes.push(data.endpoints.error
-		? E('p', {}, data.endpoints.error)
-		: table([ _('ID'), _('Interface'), _('Type'), _('Wire ID'), _('Scheduler'), _('Queue') ],
-			(data.endpoints.value || []).map(function(ep) {
-				return Object.assign({}, ep, { type: ep.type === 0 ? 'GEM' : ep.type === 1 ? 'LLID' : ep.type });
-			}), [ 'id', 'name', 'type', 'wire_id', 'scheduler_id', 'queue' ]));
-
-	nodes.push(E('h3', { 'class': 'xpon-section-title' }, _('Ethernet UNIs')));
-	nodes.push(data.unis.error
-		? E('p', {}, data.unis.error)
-		: table([ _('ID'), _('Interface'), _('Enabled'), _('Carrier') ],
-			(data.unis.value || []).map(function(uni) {
-				return Object.assign({}, uni, { enabled: flag(uni.enabled), carrier: flag(uni.carrier) });
-			}), [ 'id', 'name', 'enabled', 'carrier' ]));
-
-	return E('div', {}, nodes);
-}
-
-return view.extend({
-	load: snapshot,
-	render: function(data) {
-		poll.add(function() {
-			return snapshot().then(function(next) {
-				var node = document.getElementById('xpon-runtime');
-				if (node)
-					dom.content(node, runtime(next));
-			});
-		}, 5);
-		return E('div', {}, [
-			E('style', {}, DASHBOARD_CSS),
-			E('div', { id: 'xpon-runtime' }, runtime(data))
-		]);
-	},
-	handleSaveApply: null,
-	handleSave: null,
-	handleReset: null
-});
+return view.extend({load:snapshot,render:function(data){poll.add(function(){return snapshot().then(function(next){var node=document.getElementById('xpon-runtime');if(node)dom.content(node,runtime(next));});},5);return E('div',{},[E('style',{},DASHBOARD_CSS),E('div',{id:'xpon-runtime'},runtime(data))]);},handleSaveApply:null,handleSave:null,handleReset:null});
