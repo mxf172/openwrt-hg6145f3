@@ -55,7 +55,7 @@ tools-y += m4
 tools-y += make-ext4fs
 tools-y += meson
 tools-y += missing-macros
-# tools-y += mkimage  # 使用宿主机 u-boot-tools
+tools-y += mkimage
 tools-y += mklibs
 tools-y += mtd-utils
 tools-y += mtools
@@ -246,8 +246,4 @@ $(curdir)/bison/compile:
 
 # 跳过 elfutils（仅 pahole/dwarves 需要）
 $(curdir)/elfutils/compile:
-	@true
-
-# 跳过 mkimage 编译（使用宿主机 2026.10 版本）
-$(curdir)/mkimage/compile:
 	@true
