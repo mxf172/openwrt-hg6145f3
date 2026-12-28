@@ -17,7 +17,7 @@ struct field {
 
 static const struct field fields[] = {
 	{ XPON_ATTR_IFINDEX, "ifindex", 4 },
-	{ XPON_ATTR_MODE, "mode", 1 },
+	{ XPON_ATTR_MODE, "mode", 4 },
 	{ XPON_ATTR_AVAILABLE_MODES, "available_modes", 4 },
 	{ XPON_ATTR_REGISTRATION, "registration", 1 },
 	{ XPON_ATTR_CARRIER, "carrier", 1 },

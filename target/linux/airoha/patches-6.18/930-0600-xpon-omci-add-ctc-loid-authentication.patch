@@ -205,13 +205,16 @@ index dbdc396..117bcbd 100644
  
  static const struct omci_me_desc omci_me_descs[] = {
 +	/*
-+	 * CTC LOID authentication (China Telecom/Unicom). The OLT reads the
-+	 * 24 byte LOID and its optional password in O5 and writes the
-+	 * authentication result back into attribute 4.
++	 * CTC LOID authentication (China Telecom/Unicom), vendor ME 65530.
++	 * The OLT reads the 24 byte LOID and its password in O5 and writes
++	 * the result into attribute 4. It is a CTC object, not an OLT vendor
++	 * object, so it must not carry OMCI_ME_F_VENDOR: that flag makes the
++	 * agent bind the instance to the current OLT profile, and the profile
++	 * moves from generic to huawei/nokia right after O5, which deletes it.
 +	 */
 +	STANDARD_DESC(OMCI_CLASS_CTC_LOID, "CTC LOID authentication",
 +		      STANDARD_ACTIONS,
-+		      OMCI_ME_F_ONU_CREATED | OMCI_ME_F_VENDOR |
++		      OMCI_ME_F_ONU_CREATED |
 +		      OMCI_ME_F_NO_MIB_UPLOAD,
 +		      GENMASK(15, 12), 0, OMCI_CTC_LOID_DATA_LEN,
 +		      OMCI_CLASS_CATEGORY_VENDOR, OMCI_CLASS_SUPPORT_NATIVE,
