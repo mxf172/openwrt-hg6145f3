@@ -1,0 +1,87 @@
+From: dev <dev@local>
+Subject: [PATCH] net: xpon: omci: ignore wildcard Class 171 discard rows
+
+A Huawei/CTC OLT leaves one vendor profile Class 171 (extended VLAN tagging
+operation) row per UNI whose filter constrains no tag at all and whose
+treatment is "don't care", while the treatment word still reads as "discard".
+That is the OLT's way of saying "no VLAN tagging operation here", not a policy
+that should throw away the customer's frames.
+
+The agent used to turn each of those rows into a wildcard discard rule.  On a
+China Unicom Huawei line that staged 80 identical wildcard rules (one per UNI,
+LAN port and bridge entry), which
+
+  * discarded every tagged upstream frame that did not hit an exact rule, and
+  * made airoha_xpon_vlan_validate() reject the accumulated table with
+    -EOPNOTSUPP, so the whole service set was rolled back over and over
+    ("OMCI install failed for service ...: -95; rolling back") and the data
+    path never settled.
+
+Skip such a row instead: it carries no forwarding information, so the UNI keeps
+the plain (transparent) service the OLT provisions for it.
+
+diff --git a/net/xpon/omci/internal.h b/net/xpon/omci/internal.h
+--- a/net/xpon/omci/internal.h
++++ b/net/xpon/omci/internal.h
+@@ -57,6 +57,12 @@ int omci_service_delete(struct omci_device *odev,
+ 			const struct omci_service_config *config);
+ void omci_ext_vlan_parse_rule(struct omci_extended_vlan_rule *rule,
+ 			      const u8 *raw);
++/*
++ * omci_vlan_parse_rewrite() result for a Class 171 row that describes no VLAN
++ * operation at all; the staging loop skips the row instead of installing a
++ * service for it.
++ */
++#define OMCI_VLAN_RULE_NOOP	1
+ int omci_vlan_parse_rewrite(const struct omci_extended_vlan *vlan,
+ 			    const struct omci_extended_vlan_rule *rule,
+ 			    struct xpon_vlan_config *config);
+diff --git a/net/xpon/omci/services.c b/net/xpon/omci/services.c
+--- a/net/xpon/omci/services.c
++++ b/net/xpon/omci/services.c
+@@ -172,7 +172,22 @@ int omci_vlan_parse_rewrite(const struct omci_extended_vlan *vlan,
+ 	if (rule->filter_inner_pbit == 14 || rule->filter_outer_pbit == 14)
+ 		parsed.priority = BIT(15);
+ 	/* Discard rows are policies, not forwarding services or inverse rules. */
+ 	if (rule->tags_to_remove == 3) {
++		/*
++		 * A discard row that filters no tag constrains nothing, so it is not
++		 * a policy but the "no VLAN operation" placeholder CTC/Huawei OLTs
++		 * leave on every UNI.  Honouring it would discard every tagged frame
++		 * of the service, keep one wildcard rule per staged path (80 of them
++		 * on a Huawei line) and finally make the whole service set fail with
++		 * -EOPNOTSUPP, so skip the row instead.
++		 */
++		if (up->tag_mode != XPON_VLAN_UNTAGGED &&
++		    !rule->filter_ethertype &&
++		    rule->filter_outer_vid >= VLAN_VID_MASK &&
++		    rule->filter_inner_vid >= VLAN_VID_MASK &&
++		    rule->filter_outer_pbit >= 8 &&
++		    rule->filter_inner_pbit >= 8)
++			return OMCI_VLAN_RULE_NOOP;
+ 		up->drop = true;
+ 		*config = parsed;
+ 		return 0;
+diff --git a/net/xpon/omci/agent.c b/net/xpon/omci/agent.c
+--- a/net/xpon/omci/agent.c
++++ b/net/xpon/omci/agent.c
+@@ -2980,4 +2980,7 @@ static int omci_agent_stage_service_rule_locked(struct omci_device *odev,
+ 			ret = omci_vlan_parse_rewrite(ext_vlan, &rule, &service.vlan);
++			/* Nothing to install for a "no VLAN operation" row. */
++			if (ret == OMCI_VLAN_RULE_NOOP)
++				return ret;
+ 			if (ret)
+ 				return ret;
+ 			service.vlan_rewrite = true;
+@@ -3202,6 +3205,11 @@ static int omci_agent_stage_path_locked(struct omci_device *odev,
+ 					&object->extended_vlan.rules[i],
+ 					selector + i + 0x20, default_installed,
+ 					multicast, ani_entity_id, ani_valid);
++				if (ret == OMCI_VLAN_RULE_NOOP) {
++					dev_info(odev->parent,
++						 "OMCI: Class 171 row %u is a no-op, skipped\n", i);
++					continue;
++				}
+ 				if (ret == -EOPNOTSUPP &&
+ 				    !xpon_device_has_vlan_ops(odev->xpon))
+ 					continue;
