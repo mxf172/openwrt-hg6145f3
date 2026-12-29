@@ -12,6 +12,7 @@ import * as xpon from 'xpon';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import { interval } from 'uloop';
+import { readfile } from 'fs';
 
 const uci = cursor();
 const event_bus = connect();
@@ -832,6 +833,95 @@ const mode_names = {
 	'64': 'ngpon2', '128': '25gspon', '256': '50gpon', '512': '25gepon', '1024': '50gepon'
 };
 
+/*
+ * sysfs 采样：光模块（en7571 BOSA）、热区温度、LAN 口状态。
+ * 光功率以 µW 上报，dBm 换算交给前端（本 ucode 构建没有 log()）。
+ */
+function sysfs_int(path) {
+	let text = readfile(path);
+	if (text == null)
+		return null;
+	let value = int(trim(text));
+	return value == null ? null : value;
+}
+
+function optical_values() {
+	let temp = sysfs_int('/sys/class/hwmon/hwmon0/temp1_input');
+	let tx = sysfs_int('/sys/class/hwmon/hwmon0/power1_input');
+	let rx = sysfs_int('/sys/class/hwmon/hwmon0/power2_input');
+
+	return {
+		temperature_c: temp == null ? null : temp / 1000,
+		tx_uw: tx,
+		rx_uw: rx
+	};
+}
+
+function temperature_values() {
+	let cpu = sysfs_int('/sys/class/thermal/thermal_zone0/temp');
+	let wifi = sysfs_int('/sys/class/hwmon/hwmon1/temp1_input');
+
+	if (wifi == null)
+		wifi = sysfs_int('/sys/class/hwmon/hwmon2/temp1_input');
+
+	return {
+		/* EN7523 热区当前上报 1206xxx（驱动量纲异常），只接受合理区间 */
+		cpu_c: (cpu != null && cpu > 0 && cpu < 150000) ? cpu / 1000 : null,
+		cpu_raw_mc: cpu,
+		wifi_c: wifi == null ? null : wifi / 1000
+	};
+}
+
+function ethernet_ports() {
+	let ports = [];
+
+	for (let i = 1; i <= 4; i++) {
+		let name = `lan${i}`;
+		let carrier = sysfs_int(`/sys/class/net/${name}/carrier`);
+		let speed = sysfs_int(`/sys/class/net/${name}/speed`);
+
+		push(ports, {
+			id: i,
+			name: name,
+			enabled: carrier != null,
+			carrier: carrier == 1,
+			speed: speed == null ? 0 : speed
+		});
+	}
+
+	return ports;
+}
+
+/* VEIP-only 拓扑下内核 UNI/端点表为空，此时从 OMCI MIB 的 GEM CTP 反推端点。 */
+function gem_endpoints() {
+	let objects = omci.mib_list(DEVICE_DEFAULT) || [];
+	let out = [];
+
+	for (let obj in objects) {
+		let data = obj.data || '';
+		let gem;
+
+		if (obj.class_id != 268 || length(data) < 8)
+			continue;
+
+		gem = int(substr(data, 0, 4), 16);
+		/* 0x0fff/0xffff 是占位实例，不对应真实 GEM 端口 */
+		if (gem >= 4095)
+			continue;
+
+		push(out, {
+			id: gem,
+			name: 'pon0',
+			type: 0,
+			wire_id: obj.entity_id,
+			scheduler_id: int(substr(data, 4, 4), 16),
+			queue: 0
+		});
+	}
+
+	return out;
+}
+
 function decorate_xpon(state) {
 	state.mode_name = mode_names[`${state.mode}`] || 'unknown';
 	state.registration_name = [ 'down', 'discovery', 'registering', 'operational' ][state.registration] || 'unknown';
@@ -869,8 +959,39 @@ const xpon_methods = {
 	status: xpon_read('status', 'status', decorate_xpon),
 	capabilities: xpon_read('capabilities', 'capabilities', decorate_xpon),
 	links: xpon_read('links', 'links', null),
-	endpoints: xpon_read('endpoints', 'endpoints', null),
-	unis: xpon_read('unis', 'unis', null),
+	endpoints: {
+		args: { netdev: '' },
+		call: function(request) {
+			let list = xpon.endpoints(xpon_target(request));
+
+			if (list == null)
+				return reply_native_error(request, xpon_failure('endpoints'));
+			if (length(list) == 0)
+				list = gem_endpoints();
+			return { endpoints: list };
+		}
+	},
+	unis: {
+		args: { netdev: '' },
+		call: function(request) {
+			let list = xpon.unis(xpon_target(request));
+
+			if (list == null)
+				return reply_native_error(request, xpon_failure('unis'));
+			if (length(list) == 0)
+				list = ethernet_ports();
+			return { unis: list };
+		}
+	},
+	ethernet: { call: function() {
+		return { ethernet: ethernet_ports() };
+	} },
+	optical: { call: function() {
+		return { optical: optical_values() };
+	} },
+	temperatures: { call: function() {
+		return { temperatures: temperature_values() };
+	} },
 	link_set: {
 		args: { netdev: '', id: 0, enabled: 0 },
 		call: function(request) {

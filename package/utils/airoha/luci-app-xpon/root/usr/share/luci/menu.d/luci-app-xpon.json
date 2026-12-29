@@ -1,6 +1,6 @@
 {
 	"admin/xpon": {
-		"title": "xPON",
+		"title": "GPON",
 		"order": 65,
 		"action": {
 			"type": "firstchild"
@@ -32,14 +32,6 @@
 		"order": 30,
 		"action": {
 			"type": "firstchild"
-		}
-	},
-	"admin/xpon/epon": {
-		"title": "EPON",
-		"order": 40,
-		"action": {
-			"type": "view",
-			"path": "xpon/epon"
 		}
 	},
 	"admin/xpon/omci/status": {
