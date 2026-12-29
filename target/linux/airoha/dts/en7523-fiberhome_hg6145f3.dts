@@ -294,22 +294,26 @@
 };
 
 &gsw_port1 {
-	label = "lan1";
+	/* 面板 LAN4 */
+	label = "lan4";
 	status = "okay";
 };
 
 &gsw_port2 {
-	label = "lan2";
-	status = "okay";
-};
-
-&gsw_port3 {
+	/* 面板 LAN3 */
 	label = "lan3";
 	status = "okay";
 };
 
+&gsw_port3 {
+	/* 面板 LAN2 */
+	label = "lan2";
+	status = "okay";
+};
+
 &gsw_port4 {
-	label = "lan4";
+	/* 面板 LAN1 */
+	label = "lan1";
 	status = "okay";
 };
 
