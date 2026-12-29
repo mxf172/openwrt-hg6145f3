@@ -88,6 +88,35 @@
 			gpios = <&pinctrl 7 GPIO_ACTIVE_LOW>;
 		};
 
+		/*
+		 * LAN 口信号灯：面板每口只有一颗灯珠，低电平点亮。
+		 * 这四个脚就是交换机 PHYn_LED0 的复用脚，因此下面把
+		 * gsw_phyN_led0 关掉，交给 gpio-leds 逐口控制。
+		 */
+		led@25 {
+			label = "green:lan1";
+			gpios = <&pinctrl 25 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led@24 {
+			label = "green:lan2";
+			gpios = <&pinctrl 24 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led@23 {
+			label = "green:lan3";
+			gpios = <&pinctrl 23 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led@22 {
+			label = "green:lan4";
+			gpios = <&pinctrl 22 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
 		led_power: led@11 {
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_POWER;
@@ -350,8 +379,8 @@
 };
 
 &gsw_phy1_led0 {
-	status = "okay";
-	color = <LED_COLOR_ID_GREEN>;
+	/* 面板 LAN1 灯由 gpio-leds 控制（pinctrl 25） */
+	status = "disabled";
 };
 
 &gsw_phy1_led1 {
@@ -364,8 +393,8 @@
 };
 
 &gsw_phy2_led0 {
-	status = "okay";
-	color = <LED_COLOR_ID_GREEN>;
+	/* 面板 LAN2 灯由 gpio-leds 控制（pinctrl 24） */
+	status = "disabled";
 };
 
 &gsw_phy2_led1 {
@@ -378,8 +407,8 @@
 };
 
 &gsw_phy3_led0 {
-	status = "okay";
-	color = <LED_COLOR_ID_GREEN>;
+	/* 面板 LAN3 灯由 gpio-leds 控制（pinctrl 23） */
+	status = "disabled";
 };
 
 &gsw_phy3_led1 {
@@ -392,8 +421,8 @@
 };
 
 &gsw_phy4_led0 {
-	status = "okay";
-	color = <LED_COLOR_ID_GREEN>;
+	/* 面板 LAN4 灯由 gpio-leds 控制（pinctrl 22） */
+	status = "disabled";
 };
 
 &gsw_phy4_led1 {
