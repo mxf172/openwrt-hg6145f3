@@ -48,10 +48,19 @@
 	leds {
 		compatible = "gpio-leds";
 
-		led_power: led@11 {
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_POWER;
-			gpios = <&pinctrl 11 GPIO_ACTIVE_HIGH>;
+		/* 所有面板灯均为低电平点亮（GPIO_ACTIVE_LOW） */
+
+		led@1 {
+			label = "green:internet";
+			gpios = <&pinctrl 1 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		/* 光信号灯为红色单色灯，收光功率大于 -28dBm 时由用户态点亮 */
+		led@3 {
+			label = "red:pon";
+			gpios = <&pinctrl 3 GPIO_ACTIVE_LOW>;
+			default-state = "off";
 		};
 
 		led@4 {
@@ -70,6 +79,20 @@
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_WLAN_2GHZ;
 			gpios = <&pinctrl 6 GPIO_ACTIVE_LOW>;
+		};
+
+		led@7 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_USB;
+			function-enumerator = <2>;
+			gpios = <&pinctrl 7 GPIO_ACTIVE_LOW>;
+		};
+
+		led_power: led@11 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&pinctrl 11 GPIO_ACTIVE_LOW>;
+			default-state = "on";
 		};
 
 		led@27 {
