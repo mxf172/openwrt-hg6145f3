@@ -1,0 +1,48 @@
+#!/bin/sh /etc/rc.common
+# 光信号灯（GPIO 515 → red:pon）：收光功率低于 -27 dBm 或完全无光时点亮，正常熄灭
+START=96
+STOP=11
+
+LED=/sys/class/leds/red:pon
+PIDFILE=/var/run/pon-led.pid
+THRESHOLD=-27
+INTERVAL=5
+
+# 光模块 hwmon（en7571）：power2_input 是接收光功率，单位微瓦
+read_rx_uw() {
+	for h in /sys/class/hwmon/hwmon*; do
+		[ "$(cat "$h/name" 2>/dev/null)" = "en7571" ] || continue
+		cat "$h/power2_input" 2>/dev/null
+		return
+	done
+}
+
+decide() {
+	uw=$(read_rx_uw)
+	if [ -z "$uw" ]; then
+		echo 0
+		return
+	fi
+	awk -v u="$uw" -v t="$THRESHOLD" 'BEGIN {
+		if (u <= 0) { print 1; exit }
+		dbm = 10 * log(u / 1000) / log(10)
+		print (dbm < t) ? 1 : 0
+	}'
+}
+
+start() {
+	[ -w "$LED/brightness" ] || return 0
+	echo none > "$LED/trigger" 2>/dev/null
+	(
+		while true; do
+			echo "$(decide)" > "$LED/brightness"
+			sleep "$INTERVAL"
+		done
+	) &
+	echo $! > "$PIDFILE"
+}
+
+stop() {
+	[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
+	rm -f "$PIDFILE"
+}

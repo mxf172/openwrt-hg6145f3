@@ -1,0 +1,6 @@
+#!/bin/sh
+# 首次启动时启用光信号灯与上网灯脚本
+for s in wan-led pon-led; do
+	[ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" enable
+done
+exit 0
