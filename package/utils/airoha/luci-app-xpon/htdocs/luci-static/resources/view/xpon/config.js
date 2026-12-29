@@ -2,6 +2,80 @@
 'require view';
 'require form';
 'require uci';
+'require ui';
+
+var STYLE_ID = 'xpon-config-layout';
+
+var LAYOUT_CSS = `
+.xpon-cfg .cbi-map > h2 {
+	margin-bottom: .4rem;
+}
+
+.xpon-cfg .cbi-map > .cbi-map-descr {
+	margin-bottom: .2rem;
+}
+
+.xpon-cfg .cbi-tabmenu {
+	margin: 16px 0 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	border-bottom: none;
+}
+
+.xpon-cfg .cbi-tabmenu > li > a {
+	padding: 9px 18px;
+	border-radius: 8px 8px 0 0;
+	font-weight: 500;
+	transition: background .15s ease-in-out, color .15s ease-in-out;
+}
+
+.xpon-cfg .xpon-pane > h3 {
+	display: none;
+}
+
+.xpon-cfg .xpon-pane[data-tab-active="true"] {
+	padding: 18px 20px 6px;
+	background: var(--background-color-high, #fff);
+	border: 1px solid var(--border-color-low, rgba(0, 0, 0, .12));
+	border-radius: 0 10px 10px 10px;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, .06);
+}
+
+.xpon-cfg .xpon-pane > .cbi-section-node {
+	padding-top: 4px;
+}
+
+.xpon-cfg .xpon-2col > .cbi-section-node {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+	column-gap: 28px;
+	align-items: start;
+}
+
+.xpon-cfg .cbi-value {
+	margin-bottom: 14px;
+}
+
+.xpon-cfg .cbi-input-text,
+.xpon-cfg .cbi-input-password {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+@media (max-width: 700px) {
+	.xpon-cfg .xpon-2col > .cbi-section-node {
+		grid-template-columns: 1fr;
+	}
+}
+`;
+
+function ensureStyle() {
+	if (document.getElementById(STYLE_ID))
+		return;
+
+	document.head.appendChild(E('style', { 'id': STYLE_ID }, LAYOUT_CSS));
+}
 
 return view.extend({
 	load: function() {
@@ -10,17 +84,25 @@ return view.extend({
 
 	render: function(data) {
 		var m, s, o;
+
+		var titles = [
+			_('Device'),
+			_('GPON 代理'),
+			_('ONU identity'),
+			_('LOID 认证')
+		];
+
 		m = new form.Map('xpon', _('GPON 参数配置'),
 			_('对内核 GPON OMCI 代理的用户态覆盖配置。OMCI 设置作用于 GPON 与 XGS-PON；每次 UCI 提交都会通过原生 C 绑定自动生效。身份标识字段留空时，沿用内核、设备树、NVMEM 或驱动提供的值。'));
 
-		s = m.section(form.NamedSection, 'main', 'agent', _('Device'));
+		s = m.section(form.NamedSection, 'main', 'agent', titles[0]);
 		s.anonymous = true;
 		s.addremove = false;
 		o = s.option(form.Value, 'netdev', _('PON network device'));
 		o.placeholder = _('自动选择唯一的 GPON 设备');
 		o.description = _('仅当设备只有一个 GPON 接口时留空；接口索引在运行时解析。');
 
-		s = m.section(form.NamedSection, 'main', 'agent', _('GPON 代理'));
+		s = m.section(form.NamedSection, 'main', 'agent', titles[1]);
 		s.anonymous = true;
 		s.addremove = false;
 
@@ -62,7 +144,7 @@ return view.extend({
 		  ['dasan', _('DASAN')], ['huawei', _('Huawei')], ['fiberhome', _('FiberHome')], ['zte', _('ZTE')] ].forEach(function(v) { o.value(v[0], v[1]); });
 		o.default = 'unspecified';
 
-		s = m.section(form.NamedSection, 'main', 'agent', _('ONU identity'));
+		s = m.section(form.NamedSection, 'main', 'agent', titles[2]);
 		s.anonymous = true;
 		s.addremove = false;
 
@@ -108,7 +190,7 @@ return view.extend({
 		o = s.option(form.Value, 'uni_count', _('UNI count'));
 		o.datatype = 'range(0,255)';
 
-		s = m.section(form.NamedSection, 'main', 'agent', _('LOID 认证'));
+		s = m.section(form.NamedSection, 'main', 'agent', titles[3]);
 		s.anonymous = true;
 		s.addremove = false;
 
@@ -123,6 +205,35 @@ return view.extend({
 		o.placeholder = _('Empty when the ISP only uses LOID');
 		o.description = _('Optional authentication password of at most 12 characters. Leave empty when your line uses LOID only. The authentication result returned by the OLT is shown on the xPON status page: accepted, unknown LOID, wrong LOID password or LOID already in use.');
 
-		return m.render();
+		return m.render().then(function(node) {
+			ensureStyle();
+
+			var sections = [];
+
+			for (var i = 0; i < node.children.length; i++)
+				if (node.children[i].classList.contains('cbi-section'))
+					sections.push(node.children[i]);
+
+			/* 把四个大类收进标签容器，容器每次渲染都是新的，
+			 * 这样保存后重建也能正确恢复标签。 */
+			var holder = E('div', { 'class': 'xpon-tabs' });
+			node.appendChild(holder);
+
+			sections.forEach(function(sec, idx) {
+				sec.setAttribute('data-tab', 'xpon-tab-' + idx);
+				sec.setAttribute('data-tab-title', titles[idx] || '');
+				sec.classList.add('xpon-pane');
+
+				/* ONU 身份标识字段多，标签页内分两栏 */
+				if (idx === 2)
+					sec.classList.add('xpon-2col');
+
+				holder.appendChild(sec);
+			});
+
+			ui.tabs.initTabGroup(holder.childNodes);
+
+			return E('div', { 'class': 'xpon-cfg' }, node);
+		});
 	}
 });
