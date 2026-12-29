@@ -24,7 +24,7 @@ function hero(data){var pon=data.pon.value||{};var reg=text(pon.registration_nam
 
 function loidAuthText(status,registered){if(status===1)return badge('已认证','ok');if(status===2)return badge('OLT 侧未配置 LOID','bad');if(status===3)return badge('LOID 密码错误','bad');if(status===4)return badge('LOID 冲突','bad');if(status>4)return badge('认证失败','bad');if(registered)return badge('已认证（PON 已注册）','ok');if(status===0)return badge('尚未认证','warn');return badge('未知','info');}
 
-function cards(data){var pon=data.pon.value||{};var omci=data.omci.value||{};var opt=data.optical.value||{};var eth=self_ether(data);var loidBytes=hexBytes(data.loidMe.value&&data.loidMe.value.data);var loidFromMe=loidBytes.length>=41?bytesToText(loidBytes.slice(4,28)):'';var loidStatus=loidBytes.length>=41?loidBytes[40]:null;var loidValue=(data.loid.value&&data.loid.value.value)||loidFromMe;var registered=/operational/i.test(String(pon.registration_name||''));
+function cards(data){var pon=data.pon.value||{};var omci=data.omci.value||{};var opt=data.optical.value||{};var eth=(data.unis&&data.unis.value)||(data.ethernet&&data.ethernet.value)||[];var loidBytes=hexBytes(data.loidMe.value&&data.loidMe.value.data);var loidFromMe=loidBytes.length>=41?bytesToText(loidBytes.slice(4,28)):'';var loidStatus=loidBytes.length>=41?loidBytes[40]:null;var loidValue=(data.loid.value&&data.loid.value.value)||loidFromMe;var registered=/operational/i.test(String(pon.registration_name||''));
 
 var rxBadge=powerBadge(opt.rx_uw);
 var link=card('光路',[
