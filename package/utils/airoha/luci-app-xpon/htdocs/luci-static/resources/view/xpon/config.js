@@ -11,14 +11,14 @@ return view.extend({
 	render: function(data) {
 		var m, s, o;
 		m = new form.Map('xpon', _('GPON 参数配置'),
-			_('Persistent userspace overrides for the in-kernel OMCI agent. OMCI settings apply to GPON and XGS-PON. Every UCI commit of this configuration is applied automatically through the native C binding. Empty identity fields leave the value supplied by the kernel, device tree, NVMEM or driver unchanged.'));
+			_('对内核 GPON OMCI 代理的用户态覆盖配置。OMCI 设置作用于 GPON 与 XGS-PON；每次 UCI 提交都会通过原生 C 绑定自动生效。身份标识字段留空时，沿用内核、设备树、NVMEM 或驱动提供的值。'));
 
 		s = m.section(form.NamedSection, 'main', 'agent', _('Device'));
 		s.anonymous = true;
 		s.addremove = false;
 		o = s.option(form.Value, 'netdev', _('PON network device'));
-		o.placeholder = _('Auto select a single xPON device');
-		o.description = _('Leave empty only when one xPON device is present. The interface index is resolved at runtime.');
+		o.placeholder = _('自动选择唯一的 GPON 设备');
+		o.description = _('仅当设备只有一个 GPON 接口时留空；接口索引在运行时解析。');
 
 		s = m.section(form.NamedSection, 'main', 'agent', _('GPON 代理'));
 		s.anonymous = true;
