@@ -48,38 +48,69 @@ var session=card('OMCI 会话',[kv('OMCI 状态',text(omci.state_name||omci.stat
 
 return E('div',{'class':'xpon-grid'},[link,identity,loid,session]);}
 
-/* 业务 VLAN 功能说明：按运营商常见规划给出注释，未知 VLAN 标注为未知业务 */
-var VLAN_NAMES={11:'管理（TR-069 / ACS）',12:'网络连接（上网 / PPPoE）',13:'IPTV 组播',14:'语音（VoIP）'};
+/* VLAN 与业务含义全部由 OLT 注册后下发，本地不做任何固定编号/功能映射：
+ *   ME 84  VLAN tagging filter data —— 每个 UNI 实例的 VLAN 过滤表（含 PCP 与过滤动作）
+ *   ME 171 Extended VLAN tagging operation —— 扩展 VLAN 规则；filter_outer_vid=4096 表示“任意 VLAN”，
+ *          这类规则只描述默认行为（如剥 Tag），不作为具体业务 VLAN 显示
+ * 功能说明由“承载 UNI 实例 + PCP + OMCI 动作”现场推导，运营商调整规划后无需改代码。 */
+function fwdText(op){
+	switch(Number(op)){
+	case 0:return '转发';
+	case 1:return '丢弃';
+	case 2:return '转发并保留 Tag';
+	case 3:return '转发并加 Tag';
+	default:return (op==null)?null:('过滤模式 '+op);
+	}
+}
 
-function vlanName(vid){return VLAN_NAMES[vid]||'未知业务';}
-
-/* 从 OMCI MIB 汇总 OLT 下发的业务 VLAN：
- *   ME 84  VLAN tagging filter data —— 每个 UNI 的上行 VLAN 过滤表
- *   ME 171 Extended VLAN tagging operation —— 扩展 VLAN 规则的匹配 VLAN
- * vid 4096 表示“任意 VLAN”，不作为具体业务显示。 */
 function vlanRows(data){
 	var objs=(data.mib&&data.mib.value)||[];
 	var map={};
-	function add(vid,src){
+	function add(vid,uni,pbit,act,src){
 		if(!vid||vid===4096)return;
-		if(!map[vid])map[vid]={vid:vid,src:{}};
+		if(!map[vid])map[vid]={vid:vid,unis:{},pcp:{},acts:{},src:{}};
+		if(uni!=null)map[vid].unis['UNI 实例 '+uni]=1;
+		if(pbit!=null&&pbit!==15)map[vid].pcp[pbit]=1;
+		if(act)map[vid].acts[act]=1;
 		map[vid].src[src]=1;
 	}
 	objs.forEach(function(o){
-		if(Number(o.class_id)===84&&o.vlan_filter&&Array.isArray(o.vlan_filter.entries))
-			o.vlan_filter.entries.forEach(function(e){add(Number(e.vid),'ME84 / UNI '+o.entity_id);});
-		if(Number(o.class_id)===171&&o.extended_vlan&&Array.isArray(o.extended_vlan.rules))
-			o.extended_vlan.rules.forEach(function(r){add(Number(r.filter_outer_vid),'ME171 / 实例 '+o.entity_id);});
+		var cls=Number(o.class_id);
+		if(cls===84&&o.vlan_filter&&Array.isArray(o.vlan_filter.entries)){
+			var fwd=fwdText(o.vlan_filter.forward_operation);
+			o.vlan_filter.entries.forEach(function(e){
+				add(Number(e.vid),o.entity_id,e.pbit,fwd,'ME 84');
+			});
+		}
+		if(cls===171&&o.extended_vlan&&Array.isArray(o.extended_vlan.rules)){
+			o.extended_vlan.rules.forEach(function(r){
+				var vid=Number(r.filter_outer_vid);
+				if(!vid||vid===4096)return;		/* 任意 VLAN：属于默认规则，不列出 */
+				var act=[];
+				if(r.tags_to_remove!=null)act.push('剥 '+r.tags_to_remove+' 层 Tag');
+				if(r.treat_outer_vid)act.push('改外层 VLAN '+r.treat_outer_vid);
+				add(vid,null,(r.filter_outer_pbit===15?null:r.filter_outer_pbit),act.join('，'),'ME 171');
+			});
+		}
 	});
 	return Object.keys(map).map(function(k){return map[k];}).sort(function(a,b){return a.vid-b.vid;});
+}
+
+function vlanFunction(v){
+	var parts=[];
+	var unis=Object.keys(v.unis),acts=Object.keys(v.acts),pcp=Object.keys(v.pcp);
+	parts.push(unis.length?('下发到 '+unis.join('、')):'UNI 未上报（规则级 VLAN）');
+	if(pcp.length)parts.push('PCP '+pcp.join('/'));
+	if(acts.length)parts.push(acts.join('、'));
+	return parts.join('；');
 }
 
 function runtime(data){var nodes=[hero(data),cards(data)];if(data.pon.error)nodes.unshift(E('div',{'class':'alert-message warning'},'无法读取 GPON 运行状态：%s'.format(data.pon.error)));
 var vlans=vlanRows(data);
 nodes.push(E('h3',{'class':'xpon-section-title'},'已获取业务 VLAN'));
-nodes.push(E('p',{'class':'xpon-note'},'以下 VLAN 由 OLT 通过 OMCI 下发：ME 84 为 UNI 的 VLAN 过滤表，ME 171 为扩展 VLAN 规则；“任意 VLAN（4096）”不列出。'));
+nodes.push(E('p',{'class':'xpon-note'},'VLAN、承载端口与功能均由 OLT 在 GPON 注册后通过 OMCI 下发，固件不做固定映射：“任意 VLAN（4096）”不列出。'));
 if(vlans.length)
-	nodes.push(table(['VLAN ID','功能说明','来源'],vlans.map(function(v){return {vid:v.vid,name:vlanName(v.vid),src:Object.keys(v.src).join('，')};}),['vid','name','src']));
+	nodes.push(table(['VLAN ID','功能说明','来源'],vlans.map(function(v){return {vid:v.vid,name:vlanFunction(v),src:Object.keys(v.src).join('，')};}),['vid','name','src']));
 else
 	nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
 /* 以太网 UNI：优先使用 OMCI 上报的 UNI 列表；CTC 线路只上报 VEIP 时，
