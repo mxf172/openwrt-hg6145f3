@@ -90,6 +90,7 @@ return view.extend({
 		o = s.option(form.Value, 'password', _('SLID / GPON password'));
 		o.password = true;
 		o.datatype = 'maxlength(32)';
+		o.description = _('Only used by OLTs that authenticate with the 10 byte PLOAM password. This is not the LOID: leave empty on China Unicom/Telecom LOID lines.');
 
 		o = s.option(form.Value, 'omcc_version', _('OMCC version'));
 		o.placeholder = '0xA1';
@@ -106,6 +107,21 @@ return view.extend({
 
 		o = s.option(form.Value, 'uni_count', _('UNI count'));
 		o.datatype = 'range(0,255)';
+
+		s = m.section(form.NamedSection, 'main', 'agent', _('LOID 认证'));
+		s.anonymous = true;
+		s.addremove = false;
+
+		o = s.option(form.Value, 'loid', _('LOID'));
+		o.datatype = 'maxlength(24)';
+		o.placeholder = _('Up to 24 ASCII characters');
+		o.description = _('Logical ONU identifier issued by your ISP. It is reported to the OLT through the CTC LOID authentication object (OMCI ME 65530) after the ONU reaches O5.');
+
+		o = s.option(form.Value, 'loid_password', _('LOID password'));
+		o.password = true;
+		o.datatype = 'maxlength(12)';
+		o.placeholder = _('Empty when the ISP only uses LOID');
+		o.description = _('Optional authentication password of at most 12 characters. Leave empty when your line uses LOID only. The authentication result returned by the OLT is shown on the xPON status page: accepted, unknown LOID, wrong LOID password or LOID already in use.');
 
 		return m.render();
 	}
