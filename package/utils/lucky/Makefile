@@ -18,11 +18,13 @@ define Package/lucky
   CATEGORY:=Network
   TITLE:=Lucky - reverse proxy, port forward and DDNS tool
   URL:=https://github.com/gdy666/lucky
+  DEPENDS:=+luci-lua-runtime +luci-compat
 endef
 
 define Package/lucky/description
- Prebuilt Lucky $(PKG_VERSION) armv5 (soft float) build, together with the
- procd init script and the default UCI configuration.
+ Prebuilt Lucky $(PKG_VERSION) armv5 (soft float) build, the procd init
+ script, the default UCI configuration and the bundled Lua LuCI interface
+ (controller, views and zh-cn translation).
 endef
 
 define Package/lucky/conffiles
@@ -36,6 +38,8 @@ define Package/lucky/install
 	$(INSTALL_BIN) ./files/lucky.init $(1)/etc/init.d/lucky
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/lucky.config $(1)/etc/config/lucky
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci
+	$(CP) ./files/root/. $(1)/
 endef
 
 $(eval $(call BuildPackage,lucky))
