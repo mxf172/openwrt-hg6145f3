@@ -13,11 +13,6 @@ PKG_MAINTAINER:=mxf172
 
 include $(INCLUDE_DIR)/package.mk
 
-# 纯预编译包，没有源码需要编译，覆盖默认的 Build/Compile，
-# 否则会在空的 PKG_BUILD_DIR 里执行 make 而报 "No targets specified and no makefile found"。
-define Build/Compile
-endef
-
 define Package/lucky
   SECTION:=net
   CATEGORY:=Network
