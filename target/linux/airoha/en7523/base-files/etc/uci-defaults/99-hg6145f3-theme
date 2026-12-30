@@ -1,0 +1,12 @@
+#!/bin/sh
+
+# 默认主题改为 footstrap：只在用户仍停留在默认 bootstrap（或未设置）时切换，
+# 不覆盖后来手动选择的主题。
+case "$(uci -q get luci.main.mediaurlbase)" in
+	'' | '/luci-static/bootstrap')
+		uci -q set luci.main.mediaurlbase='/luci-static/footstrap'
+		uci -q commit luci
+		;;
+esac
+
+exit 0
