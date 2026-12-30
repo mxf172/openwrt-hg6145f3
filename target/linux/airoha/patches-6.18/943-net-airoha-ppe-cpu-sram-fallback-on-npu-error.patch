@@ -8,7 +8,9 @@ without programming the SRAM entry, so traffic still used the CPU.
 
 Use the CPU SRAM write for every completed NPU error. Keep the timeout
 case excluded because a timed-out NPU operation may still be active.
-Also emit a rate-limited warning so this degradation is observable.
+Also emit a one-shot warning so this degradation is observable without
+flooding the kernel log on every new flow (the NPU rejects every PPE FOE
+commit with -ENODEV on EN7523).
 
 ---
  drivers/net/ethernet/airoha/airoha_ppe.c | 9 +++++++--
@@ -24,9 +26,9 @@ Also emit a rate-limited warning so this degradation is observable.
 -		if (err == -EOPNOTSUPP || err == -ENODEV)
 +		/* A completed NPU error is final; only a timeout may still be active. */
 +		if (err && err != -ETIMEDOUT) {
-+			dev_warn_ratelimited(eth->dev,
-+					     "NPU FOE commit failed (%d), using CPU SRAM write\n",
-+					     err);
++			dev_warn_once(eth->dev,
++				      "NPU FOE commit failed (%d), using CPU SRAM write\n",
++				      err);
  			err = airoha_ppe_foe_commit_sram_entry(ppe, sw_idx);
 +		}
  	}

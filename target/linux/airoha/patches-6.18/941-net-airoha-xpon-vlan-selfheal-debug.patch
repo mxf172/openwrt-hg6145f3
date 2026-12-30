@@ -125,11 +125,11 @@ counters to make xpon TX forwarding observable.
 +			off += scnprintf(buf + off, sizeof(buf) - off, " %u:%u",
 +					 dev->xpon_vlans.rules[i].upstream.tci & 0x0fff,
 +					 dev->xpon_vlans.rules[i].wire_id);
-+		pr_info_ratelimited("xpon-tx-nomatch: vid=%u vlans=%u proto=0x%04x len=%u rules[%s]\n",
-+				    skb_vlan_tag_present(skb) ?
-+				    skb_vlan_tag_get(skb) : 0,
-+				    dev->xpon_vlans.count,
-+				    ntohs(skb->protocol), skb->len, buf);
++		pr_debug_ratelimited("xpon-tx-nomatch: vid=%u vlans=%u proto=0x%04x len=%u rules[%s]\n",
++				     skb_vlan_tag_present(skb) ?
++				     skb_vlan_tag_get(skb) : 0,
++				     dev->xpon_vlans.count,
++				     ntohs(skb->protocol), skb->len, buf);
  		return ret;
 +	}
  
@@ -186,8 +186,8 @@ counters to make xpon TX forwarding observable.
 +	}
 +	if (rewritten > 0) {
 +		atomic64_inc(&xpon_tx_rule_hit);
-+		pr_info_ratelimited("xpon-tx-rule: proto=0x%04x vid=%u gem=%u tcont=%u len=%u hits=%lld\n",
-+				    ntohs(skb->protocol),
++		pr_debug_ratelimited("xpon-tx-rule: proto=0x%04x vid=%u gem=%u tcont=%u len=%u hits=%lld\n",
++				     ntohs(skb->protocol),
 +				    skb_vlan_tag_present(skb) ?
 +				    skb_vlan_tag_get(skb) : 0,
 +				    info.gem_port_id, info.tcont, skb->len,

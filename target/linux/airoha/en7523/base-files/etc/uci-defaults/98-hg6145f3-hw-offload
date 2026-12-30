@@ -1,0 +1,11 @@
+#!/bin/sh
+
+# EN7523 的 NPU 不接管 PPE：开启硬件流加速（flow_offloading_hw）时每个新流都
+# 会走一次注定失败的 NPU mailbox 提交，驱动回落到 CPU SRAM 写，只产生内核日志
+# 噪声，实测吞吐没有提升（开/关同为约 58 Mbps）。软件流加速保持开启即可。
+[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ] && {
+	uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+	uci -q commit firewall
+}
+
+exit 0
