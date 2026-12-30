@@ -1,0 +1,24 @@
+#!/bin/sh
+
+[ "$(board_name)" = "fiberhome,hg6145f3" ] || exit 0
+
+# LED 改为 gpio-leds 之后，/etc/config/system 里遗留的 mt7530 交换机灯配置
+# 会让面板 LAN1-4 灯完全不受链路控制，这里就地迁移到 green:lanN。
+i=1
+while [ $i -le 4 ]; do
+	cur="$(uci -q get system.led_lan$i.sysfs)"
+
+	if [ "$cur" != "green:lan$i" ]; then
+		uci -q set system.led_lan$i=led
+		uci -q set system.led_lan$i.name="lan$i"
+		uci -q set system.led_lan$i.sysfs="green:lan$i"
+		uci -q set system.led_lan$i.trigger=netdev
+		uci -q set system.led_lan$i.mode="link tx rx"
+		uci -q set system.led_lan$i.dev="lan$i"
+	fi
+
+	i=$((i + 1))
+done
+
+uci -q commit system
+exit 0
