@@ -1,6 +1,6 @@
 'use strict';'require view';'require poll';'require dom';'require xpon.rpc as xpon';
 
-var DASHBOARD_CSS=['.xpon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:16px 0}','.xpon-card{background:var(--background-color-high,#fff);border:1px solid var(--border-color-medium,#e0e0e0);border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.06)}','.xpon-card h3{margin:0 0 10px;font-size:15px;font-weight:600;border-bottom:1px solid var(--border-color-light,#eee);padding-bottom:8px}','.xpon-kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;line-height:1.5}','.xpon-kv>span:first-child{color:var(--text-color-medium,#666);white-space:nowrap}','.xpon-kv>span:last-child{font-weight:500;text-align:right;word-break:break-all}','.xpon-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:12px;color:#fff;margin-top:12px}','.xpon-hero.ok{background:linear-gradient(120deg,#1d8a4b,#2ea86a)}','.xpon-hero.warn{background:linear-gradient(120deg,#b97a12,#e0a93c)}','.xpon-hero.bad{background:linear-gradient(120deg,#b3362b,#d95b4c)}','.xpon-hero h2{margin:0;font-size:22px;font-weight:600;color:#fff}','.xpon-hero p{margin:6px 0 0;opacity:.92;font-size:13px}','.xpon-hero .xpon-state{font-size:26px;font-weight:700;letter-spacing:.5px}','.xpon-badge{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;line-height:1.7}','.xpon-badge.ok{background:#e2f4e8;color:#1d7a41}','.xpon-badge.warn{background:#fdf1d8;color:#9c6709}','.xpon-badge.bad{background:#fbe4e0;color:#b3362b}','.xpon-badge.info{background:#e3ecfb;color:#2a53a0}','.xpon-note{font-size:12px;color:var(--text-color-medium,#666);margin:8px 0 0;line-height:1.6}','.xpon-section-title{margin:22px 0 8px;font-size:16px;font-weight:600}'].join('\n');
+var DASHBOARD_CSS=['.xpon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:16px 0}','.xpon-card{background:var(--background-color-high,#fff);border:1px solid var(--border-color-medium,#e0e0e0);border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.06)}','.xpon-card h3{margin:0 0 10px;font-size:15px;font-weight:600;border-bottom:1px solid var(--border-color-light,#eee);padding-bottom:8px}','.xpon-kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;line-height:1.5}','.xpon-kv>span:first-child{color:var(--text-color-medium,#666);white-space:nowrap}','.xpon-kv>span:last-child{font-weight:500;text-align:right;word-break:break-all}','.xpon-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:12px;color:#fff;margin-top:12px}','.xpon-hero.ok{background:linear-gradient(120deg,#1d8a4b,#2ea86a)}','.xpon-hero.warn{background:linear-gradient(120deg,#b97a12,#e0a93c)}','.xpon-hero.bad{background:linear-gradient(120deg,#b3362b,#d95b4c)}','.xpon-hero h2{margin:0;font-size:22px;font-weight:600;color:#fff}','.xpon-hero p{margin:6px 0 0;opacity:.92;font-size:13px}','.xpon-hero .xpon-state{font-size:26px;font-weight:700;letter-spacing:.5px}','.xpon-badge{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;line-height:1.7}','.xpon-badge.ok{background:#e2f4e8;color:#1d7a41}','.xpon-badge.warn{background:#fdf1d8;color:#9c6709}','.xpon-badge.bad{background:#fbe4e0;color:#b3362b}','.xpon-badge.info{background:#e3ecfb;color:#2a53a0}','.xpon-note{font-size:12px;color:var(--text-color-medium,#666);margin:8px 0 0;line-height:1.6}','.xpon-section-title{margin:22px 0 8px;font-size:16px;font-weight:600}','.xpon-role{font-weight:600}','.xpon-role.ok{color:#1d8a4b}','.xpon-role.warn{color:#b97a12}','.xpon-role.info{color:#2a53a0}','.xpon-role.muted{color:#8a8a8a;font-weight:400}'].join('\n');
 
 function text(value){return (value==null||value==='')?'-':String(value);}
 function badge(label,kind){return E('span',{'class':'xpon-badge '+(kind||'info')},label);}
@@ -111,13 +111,12 @@ var probeState={busy:false,results:{},error:null};
 var lastData=null;
 var repaint=function(){};
 
-function roleBadge(role){
-	switch(role){
-	case 'internet':return badge('internet','ok');
-	case 'dhcp':return badge('DHCP 可用','warn');
-	case 'in-use':return badge('已在使用','info');
-	default:return badge('未识别','info');
-	}
+var ROLE_TEXT={internet:'internet',dhcp:'DHCP',iptv:'iptv','in-use':'已在使用'};
+var ROLE_CLASS={internet:'ok',dhcp:'warn',iptv:'warn','in-use':'info'};
+
+function roleText(role){
+	if(!role)return E('span',{'class':'xpon-role muted'},'未探测');
+	return E('span',{'class':'xpon-role '+(ROLE_CLASS[role]||'muted')},ROLE_TEXT[role]||role);
 }
 
 function runProbe(vlans){
@@ -134,20 +133,26 @@ function runProbe(vlans){
 
 function probeSection(vlans){
 	var nodes=[E('h3',{'class':'xpon-section-title'},'OMCI + 主动 VLAN 探测')];
-	nodes.push(E('p',{'class':'xpon-note'},'候选 VLAN 取自 OMCI（ME 84 / ME 171）；点「立即探测 VLAN」后对每个未被占用的候选 VLAN 发送 PPPoE PADI 与 DHCP DISCOVER，已在使用的 VLAN 不做探测，全程不影响现网业务。'));
 	if(!vlans.length){
 		nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
 		return E('div',{},nodes);
 	}
-	var rows=vlans.map(function(v){
+	var probed=Object.keys(probeState.results).length>0,hidden=0,rows=[];
+	vlans.forEach(function(v){
 		var r=probeState.results[v.vid];
-		return {vid:v.vid,role:roleBadge(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):'-',omci:vlanFunction(v)+'（'+Object.keys(v.src).join('，')+'）'};
+		/* 探测完成后，没有任何业务响应的 VLAN 直接隐藏，只留有用途的 */
+		if(probed&&r&&r.role==='unknown'){hidden++;return;}
+		rows.push({vid:v.vid,role:roleText(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):('未探测（OMCI：'+vlanFunction(v)+'）')});
 	});
-	nodes.push(table(['VLAN ID','识别角色','协议','详情','OMCI 下发'],rows,['vid','role','proto','detail','omci']));
+	if(rows.length)
+		nodes.push(table(['VLAN ID','识别角色','协议','详情'],rows,['vid','role','proto','detail']));
+	else
+		nodes.push(E('p',{},probed?'探测完成，没有发现承载业务的 VLAN。':'暂无可显示的 VLAN。'));
 	nodes.push(E('div',{'style':'margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap'},[
 		E('button',{'class':'cbi-button cbi-button-action','click':function(ev){ev.preventDefault();runProbe(vlans);}},probeState.busy?'探测中，请稍候…':'立即探测 VLAN'),
-		E('span',{'class':'xpon-note'},probeState.error?('探测失败：'+probeState.error):'各 VLAN 并行探测，通常 10 秒内完成；探测结果只在本页面保留，刷新后需重新探测。')
+		probeState.error?E('span',{'class':'xpon-note'},'探测失败：'+probeState.error):''
 	]));
+	nodes.push(E('p',{'class':'xpon-note'},'从 OMCI 读取候选 VLAN 并发送 PPPoE PADI + DHCP 探测，在不断开现有业务的情况下自动识别宽带、TR-069、VoIP 和 IPTV VLAN。'+(hidden?('已隐藏 '+hidden+' 个无响应的 VLAN。'):'')+(probed?'探测结果仅在本页面保留，刷新后需重新探测。':'')));
 	return E('div',{},nodes);
 }
 
