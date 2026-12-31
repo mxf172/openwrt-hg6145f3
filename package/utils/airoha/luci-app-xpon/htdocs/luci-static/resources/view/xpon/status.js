@@ -139,8 +139,8 @@ function gemByVlan(data){
 	return out;
 }
 
-var ROLE_TEXT={internet:'internet',dhcp:'DHCP',iptv:'iptv','in-use':'已在使用'};
-var ROLE_CLASS={internet:'ok',dhcp:'warn',iptv:'warn','in-use':'info'};
+var ROLE_TEXT={internet:'Internet',tr069:'TR-069',voip:'VoIP',iptv:'IPTV'};
+var ROLE_CLASS={internet:'ok',tr069:'info',voip:'info',iptv:'warn'};
 
 function roleText(role){
 	if(!role)return E('span',{'class':'xpon-role muted'},'未探测');
@@ -168,8 +168,8 @@ function probeSection(vlans,gems){
 	var probed=Object.keys(probeState.results).length>0,hidden=0,rows=[];
 	vlans.forEach(function(v){
 		var r=probeState.results[v.vid];
-		/* 探测完成后，没有任何业务响应的 VLAN 直接隐藏，只留有用途的 */
-		if(probed&&r&&r.role==='unknown'){hidden++;return;}
+		/* 探测完成后，没有识别出任何业务的 VLAN 直接隐藏，只留有用途的 */
+		if(probed&&r&&!r.role){hidden++;return;}
 		rows.push({gem:(gems&&gems[v.vid]!=null)?gems[v.vid]:'-',vid:v.vid,role:roleText(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):('未探测（OMCI：'+vlanFunction(v)+'）')});
 	});
 	if(rows.length)
@@ -180,7 +180,7 @@ function probeSection(vlans,gems){
 		E('button',{'class':'cbi-button cbi-button-action','click':function(ev){ev.preventDefault();runProbe(vlans);}},probeState.busy?'探测中，请稍候…':'立即探测 VLAN'),
 		probeState.error?E('span',{'class':'xpon-note'},'探测失败：'+probeState.error):''
 	]));
-	nodes.push(E('p',{'class':'xpon-note'},'从 OMCI 读取候选 VLAN 并发送 PPPoE PADI + DHCP 探测，在不断开现有业务的情况下自动识别宽带、TR-069、VoIP 和 IPTV VLAN。'+(hidden?('已隐藏 '+hidden+' 个无响应的 VLAN。'):'')+(probed?'探测结果仅在本页面保留，刷新后需重新探测。':'')));
+	nodes.push(E('p',{'class':'xpon-note'},'从 OMCI 读取候选 VLAN 并发送 PPPoE PADI + DHCP 探测，在不断开现有业务的情况下自动识别 Internet、TR-069、VoIP 和 IPTV VLAN；已在使用的 VLAN 直接读取在跑的会话，不发包。'+(hidden?('已隐藏 '+hidden+' 个无响应的 VLAN。'):'')+(probed?'探测结果仅在本页面保留，刷新后需重新探测。':'')));
 	return E('div',{},nodes);
 }
 
