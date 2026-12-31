@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+
+# uci-defaults 里的 98-hg6145f3-hw-offload 只在首次启动执行一次，保留配置升级、
+# 恢复旧备份或手工改过防火墙都会把 flow_offloading_hw=1 带回来，所以在 fw4 之前
+# （S18 早于 S19firewall）每次启动再强制关闭一次硬件流加速，软件流加速不动。
+START=18
+
+start() {
+	[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "0" ] || {
+		uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+		uci -q commit firewall
+	}
+}
