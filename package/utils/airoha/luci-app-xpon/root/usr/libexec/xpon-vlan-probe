@@ -76,6 +76,8 @@ role_from_lease() {
 	*voip*|*sip*) echo voip; return;;
 	esac
 	[ -n "$sipsrv" ] && { echo voip; return; }
+	# 没有厂商类却带 BOOTP next-server(siaddr) 的租约，通常是机顶盒/IPTV 的专网
+	[ -n "$(env_get siaddr "$lease")" ] && { echo iptv; return; }
 	echo internet
 }
 

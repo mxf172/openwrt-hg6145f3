@@ -139,6 +139,26 @@ function gemByVlan(data){
 	return out;
 }
 
+/* 组播 GEM：ME 130（Multicast GEM IW TP）里 GEM 端口号不为 0xffff 时，经 ME 268 换成
+ * GEM 端口号；另外没有被任何 ME 266 引用的 ME 268 实例只可能承载组播/管理流，也计入。
+ * VLAN 落到这些 GEM 上就判为 IPTV。 */
+function multicastGems(data){
+	var objs=(data.mib&&data.mib.value)||[],me266={},me268={},mc={},used={};
+	function word(hex,off){return (hex&&hex.length>=off+4)?parseInt(hex.substr(off,4),16):null;}
+	objs.forEach(function(o){
+		var hex=String(o.data||'').replace(/[^0-9a-fA-F]/g,''),id=Number(o.entity_id),cls=Number(o.class_id);
+		if(cls===266){var r=word(hex,0);if(r!=null)used[r]=true;me266[id]=hex;}
+		else if(cls===268)me268[id]=hex;
+		else if(cls===130){var g=word(hex,0);if(g!=null&&g!==65535&&me268[g]!=null){var v=word(me268[g],0);if(v!=null)mc[v]=true;}}
+	});
+	Object.keys(me268).forEach(function(id){
+		if(used[Number(id)])return;
+		var v=word(me268[id],0);
+		if(v!=null&&v!==4095)mc[v]=true;   /* 4095 是默认/未使用端口，不算业务 GEM */
+	});
+	return mc;
+}
+
 var ROLE_TEXT={internet:'Internet',tr069:'TR-069',voip:'VoIP',iptv:'IPTV'};
 var ROLE_CLASS={internet:'ok',tr069:'info',voip:'info',iptv:'warn'};
 
@@ -159,7 +179,7 @@ function runProbe(vlans){
 	}).catch(function(e){probeState.busy=false;probeState.error=(e&&e.message)||String(e);repaint();});
 }
 
-function probeSection(vlans,gems){
+function probeSection(vlans,gems,mc){
 	var nodes=[E('h3',{'class':'xpon-section-title'},'OMCI + 主动 VLAN 探测')];
 	if(!vlans.length){
 		nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
@@ -167,10 +187,12 @@ function probeSection(vlans,gems){
 	}
 	var probed=Object.keys(probeState.results).length>0,hidden=0,rows=[];
 	vlans.forEach(function(v){
-		var r=probeState.results[v.vid];
+		var r=probeState.results[v.vid],role=r?r.role:null;
+		/* OMCI 组播 GEM 上承载的 VLAN 一定属于 IPTV，优先于探测结论 */
+		if(gems&&mc&&gems[v.vid]!=null&&mc[gems[v.vid]])role='iptv';
 		/* 探测完成后，没有识别出任何业务的 VLAN 直接隐藏，只留有用途的 */
-		if(probed&&r&&!r.role){hidden++;return;}
-		rows.push({gem:(gems&&gems[v.vid]!=null)?gems[v.vid]:'-',vid:v.vid,role:roleText(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):('未探测（OMCI：'+vlanFunction(v)+'）')});
+		if(probed&&r&&!role){hidden++;return;}
+		rows.push({gem:(gems&&gems[v.vid]!=null)?gems[v.vid]:'-',vid:v.vid,role:roleText(role),proto:r?text(r.proto):'-',detail:r?text(r.detail):('未探测（OMCI：'+vlanFunction(v)+'）')});
 	});
 	if(rows.length)
 		nodes.push(table(['GEM','VLAN ID','识别角色','协议','详情'],rows,['gem','vid','role','proto','detail']));
@@ -186,7 +208,7 @@ function probeSection(vlans,gems){
 
 function runtime(data){var nodes=[hero(data),cards(data)];if(data.pon.error)nodes.unshift(E('div',{'class':'alert-message warning'},'无法读取 GPON 运行状态：%s'.format(data.pon.error)));
 var vlans=vlanRows(data);
-nodes.push(probeSection(vlans,gemByVlan(data)));
+nodes.push(probeSection(vlans,gemByVlan(data),multicastGems(data)));
 /* 以太网 UNI：优先使用 OMCI 上报的 UNI 列表；CTC 线路只上报 VEIP 时，
  * 后端会回退到交换机端口（lan1~lan4）的实时状态，避免出现空白。 */
 var unis=(data.unis&&data.unis.value)||[];
