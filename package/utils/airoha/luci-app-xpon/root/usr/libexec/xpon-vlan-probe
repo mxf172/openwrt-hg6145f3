@@ -2,12 +2,13 @@
 # 探测候选 VLAN 上承载的业务：PPPoE 发现（PADI/PADO）+ DHCP DISCOVER。
 # 只读操作：临时创建 pv<vid> 子接口，探测完立即删除，不改动任何 uci 配置，
 # 也不会碰已在使用的 <pon>.<vid> 接口，因此不会影响现网业务。
+# 各 VLAN 并行探测，避免串行累计超时。
 # 用法: xpon-vlan-probe <vid> [vid ...]
-# 输出: {"vlans":[{"vid":11,"role":"internet","proto":"pppoe","detail":"...","in_use":0}]}
+# 输出: {"base":"pon0","vlans":[{"vid":11,"role":"...","proto":"...","detail":"...","in_use":0}]}
 
 PPPD_TIMEOUT="${XPON_PROBE_PPPD_TIMEOUT:-5}"
-DHCP_TRIES="${XPON_PROBE_DHCP_TRIES:-2}"
-DHCP_TIMEOUT="${XPON_PROBE_DHCP_TIMEOUT:-1}"
+DHCP_TRIES="${XPON_PROBE_DHCP_TRIES:-3}"
+DHCP_TIMEOUT="${XPON_PROBE_DHCP_TIMEOUT:-2}"
 
 base_iface() {
 	local dev
@@ -36,7 +37,7 @@ json_str() {
 }
 
 pppoe_probe() {
-	local vid="$1" ifn="$2" log="/tmp/xpon-probe.$ifn.pppd"
+	local ifn="$1" log="/tmp/xpon-probe.$ifn.pppd"
 	rm -f "$log"
 	timeout "$PPPD_TIMEOUT" pppd plugin pppoe.so "nic-$ifn" noauth nodetach \
 		maxfail 1 lcp-echo-interval 0 lcp-echo-failure 0 \
@@ -47,11 +48,11 @@ pppoe_probe() {
 }
 
 dhcp_probe() {
-	local vid="$1" ifn="$2" out="/tmp/xpon-probe.$ifn.dhcp" script="/tmp/xpon-probe-udhcpc.sh"
+	local ifn="$1" out="/tmp/xpon-probe.$ifn.dhcp" script="/tmp/xpon-probe.$ifn.udhcpc"
 	rm -f "$out"
-	cat > "$script" <<-'EOF'
+	cat > "$script" <<-EOF
 	#!/bin/sh
-	[ "$1" = "bound" ] && env > "/tmp/xpon-probe.$interface.dhcp"
+	[ "\$1" = "bound" ] && env > "$out"
 	exit 0
 	EOF
 	chmod +x "$script"
@@ -60,45 +61,69 @@ dhcp_probe() {
 	return 1
 }
 
+# 探测单个 VLAN，输出一行 JSON。在子 shell 中并行执行。
+probe_one() {
+	local vid="$1" role="unknown" proto="none" detail="无响应" inuse=0 ifn lease lip gw dns dom sess used
+
+	if used="$(vlan_in_use "$vid")"; then
+		inuse=1; role="in-use"; proto="config"; detail="已由 $used 占用，未探测"
+	else
+		ifn="pv$vid"
+		ip link del "$ifn" 2>/dev/null
+		if ip link add link "$base" name "$ifn" type vlan id "$vid" 2>/dev/null; then
+			ip link set "$ifn" up 2>/dev/null
+			leasef="/tmp/xpon-probe.$ifn.lease"
+			rm -f "$leasef"
+			# PPPoE 与 DHCP 同时进行：两者是不同的以太网广播，互不干扰，
+			# 并行可以把单个 VLAN 的探测时间压到 max(PPPoE, DHCP)。
+			dhcp_probe "$ifn" > "$leasef" 2>/dev/null &
+			dpid=$!
+			sess="$(pppoe_probe "$ifn")"
+			wait "$dpid" 2>/dev/null
+			lease="$(cat "$leasef" 2>/dev/null)"
+			if [ -n "$sess" ]; then
+				role="internet"; proto="pppoe"
+				detail="BRAS 已响应（会话 $sess）"
+			elif [ -n "$lease" ]; then
+				lip="$(echo "$lease" | sed -n 's/^ip=//p' | head -n1)"
+				gw="$(echo "$lease" | sed -n 's/^router=//p' | head -n1)"
+				dns="$(echo "$lease" | sed -n 's/^dns=//p' | head -n1 | tr ' ' ',')"
+				dom="$(echo "$lease" | sed -n 's/^domain=//p' | head -n1)"
+				role="dhcp"; proto="dhcp"
+				detail="租约 ${lip:-?}；网关 ${gw:--}；DNS ${dns:--}${dom:+；域名 $dom}"
+			fi
+		else
+			detail="无法在 $base 上创建 VLAN 子接口"
+		fi
+		ip link del "$ifn" 2>/dev/null
+		rm -f "/tmp/xpon-probe.$ifn.pppd" "/tmp/xpon-probe.$ifn.dhcp" "/tmp/xpon-probe.$ifn.udhcpc" "/tmp/xpon-probe.$ifn.lease"
+	fi
+
+	printf '{"vid":%d,"role":"%s","proto":"%s","detail":"%s","in_use":%d}' \
+		"$vid" "$role" "$proto" "$(json_str "$detail")" "$inuse"
+}
+
 main() {
 	base="$(base_iface)"
-	[ -e "/sys/class/net/$base" ] || { echo '{"error":"PON netdev '"$base"' 不存在","vlans":[]}'; exit 1; }
+	[ -e "/sys/class/net/$base" ] && { :; } || { echo '{"error":"PON netdev 不存在","vlans":[]}'; exit 1; }
 
-	json=""
+	tmp="$(mktemp -d /tmp/xpon-probe.XXXXXX)" || exit 1
+	n=0
 	for vid in "$@"; do
 		case "$vid" in ''|*[!0-9]*) continue;; esac
 		[ "$vid" -ge 1 ] && [ "$vid" -le 4094 ] || continue
-
-		role="unknown"; proto="none"; detail="无响应"; inuse=0
-		if used="$(vlan_in_use "$vid")"; then
-			inuse=1
-			role="in-use"; proto="config"
-			detail="已由 $used 占用，未探测"
-		else
-			ifn="pv$vid"
-			ip link del "$ifn" 2>/dev/null
-			if ip link add link "$base" name "$ifn" type vlan id "$vid" 2>/dev/null; then
-				ip link set "$ifn" up 2>/dev/null
-				if sess="$(pppoe_probe "$vid" "$ifn")"; then
-					role="internet"; proto="pppoe"
-					detail="BRAS 已响应${sess:+（会话 $sess）}"
-				elif lease="$(dhcp_probe "$vid" "$ifn")"; then
-					lip="$(echo "$lease" | sed -n 's/^ip=//p' | head -n1)"
-					gw="$(echo "$lease" | sed -n 's/^router=//p' | head -n1)"
-					dns="$(echo "$lease" | sed -n 's/^dns=//p' | head -n1 | tr ' ' ',')"
-					dom="$(echo "$lease" | sed -n 's/^domain=//p' | head -n1)"
-					role="dhcp"; proto="dhcp"
-					detail="租约 ${lip:-?}；网关 ${gw:--}；DNS ${dns:--}${dom:+；域名 $dom}"
-				fi
-			else
-				detail="无法在 $base 上创建 VLAN 子接口"
-			fi
-			ip link del "$ifn" 2>/dev/null
-			rm -f "/tmp/xpon-probe.$ifn.pppd" "/tmp/xpon-probe.$ifn.dhcp"
-		fi
-
-		json="${json}${json:+,}{\"vid\":$vid,\"role\":\"$role\",\"proto\":\"$proto\",\"detail\":\"$(json_str "$detail")\",\"in_use\":$inuse}"
+		n=$((n + 1))
+		probe_one "$vid" > "$tmp/$(printf '%03d' "$n").json" &
 	done
+
+	[ "$n" -gt 0 ] && wait
+
+	json=""
+	for f in "$tmp"/*.json; do
+		[ -s "$f" ] || continue
+		json="${json}${json:+,}$(cat "$f")"
+	done
+	rm -rf "$tmp"
 
 	echo "{\"base\":\"$base\",\"vlans\":[$json]}"
 }

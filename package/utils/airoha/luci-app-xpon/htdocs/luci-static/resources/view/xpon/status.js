@@ -146,7 +146,7 @@ function probeSection(vlans){
 	nodes.push(table(['VLAN ID','识别角色','协议','详情','OMCI 下发'],rows,['vid','role','proto','detail','omci']));
 	nodes.push(E('div',{'style':'margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap'},[
 		E('button',{'class':'cbi-button cbi-button-action','click':function(ev){ev.preventDefault();runProbe(vlans);}},probeState.busy?'探测中，请稍候…':'立即探测 VLAN'),
-		E('span',{'class':'xpon-note'},probeState.error?('探测失败：'+probeState.error):'每个 VLAN 约 5~7 秒；探测结果只在本页面保留，刷新页面后需重新探测。')
+		E('span',{'class':'xpon-note'},probeState.error?('探测失败：'+probeState.error):'各 VLAN 并行探测，通常 10 秒内完成；探测结果只在本页面保留，刷新后需重新探测。')
 	]));
 	return E('div',{},nodes);
 }
