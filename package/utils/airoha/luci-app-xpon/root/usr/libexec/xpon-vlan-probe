@@ -66,8 +66,8 @@ env_get() {
 }
 
 # 按 DHCP 租约里的信息判定角色：厂商类(Vendor Class 60) / SIP 服务器(Option 120)
-role_from_lease() {
-	local lease="$1" vendor sipsrv
+function role_from_lease() {
+	local lease="$1" vendor sipsrv gw
 	vendor="$(env_get vendor "$lease" | tr 'A-Z' 'a-z')"
 	sipsrv="$(env_get sipsrv "$lease")"
 	case "$vendor" in
@@ -76,8 +76,15 @@ role_from_lease() {
 	*voip*|*sip*) echo voip; return;;
 	esac
 	[ -n "$sipsrv" ] && { echo voip; return; }
-	# 没有厂商类却带 BOOTP next-server(siaddr) 的租约，通常是机顶盒/IPTV 的专网
-	[ -n "$(env_get siaddr "$lease")" ] && { echo iptv; return; }
+	# 兜底：既有 BOOTP next-server(siaddr)，网关又落在私网段，才判 IPTV。
+	# 只看 siaddr 会把普通宽带的 DHCP 服务误判成机顶盒专网。
+	if [ -n "$(env_get siaddr "$lease")" ]; then
+		gw="$(env_get router "$lease" | cut -d' ' -f1)"
+		case "$gw" in
+		10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[0-2][0-9].*)
+			echo iptv; return;;
+		esac
+	fi
 	echo internet
 }
 
