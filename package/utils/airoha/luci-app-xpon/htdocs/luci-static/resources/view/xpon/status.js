@@ -105,14 +105,55 @@ function vlanFunction(v){
 	return parts.join('；');
 }
 
+/* 主动探测：候选 VLAN 仍来自 OMCI，探测只是对每个候选 VLAN 临时建子接口发
+ * PPPoE PADI / DHCP DISCOVER，已在使用的 VLAN 由后端跳过，不会打断现网。 */
+var probeState={busy:false,results:{},error:null};
+var lastData=null;
+var repaint=function(){};
+
+function roleBadge(role){
+	switch(role){
+	case 'internet':return badge('internet','ok');
+	case 'dhcp':return badge('DHCP 可用','warn');
+	case 'in-use':return badge('已在使用','info');
+	default:return badge('未识别','info');
+	}
+}
+
+function runProbe(vlans){
+	if(probeState.busy||!vlans.length)return;
+	probeState.busy=true;probeState.error=null;repaint();
+	xpon.probeVlans(vlans.map(function(v){return v.vid;})).then(function(res){
+		var parsed={};
+		try{parsed=JSON.parse((res&&res.result)||'{}');}catch(e){parsed={};}
+		if(parsed.error)probeState.error=parsed.error;
+		(parsed.vlans||[]).forEach(function(r){probeState.results[r.vid]=r;});
+		probeState.busy=false;repaint();
+	}).catch(function(e){probeState.busy=false;probeState.error=(e&&e.message)||String(e);repaint();});
+}
+
+function probeSection(vlans){
+	var nodes=[E('h3',{'class':'xpon-section-title'},'OMCI + 主动 VLAN 探测')];
+	nodes.push(E('p',{'class':'xpon-note'},'候选 VLAN 取自 OMCI（ME 84 / ME 171）；点「立即探测 VLAN」后对每个未被占用的候选 VLAN 发送 PPPoE PADI 与 DHCP DISCOVER，已在使用的 VLAN 不做探测，全程不影响现网业务。'));
+	if(!vlans.length){
+		nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
+		return E('div',{},nodes);
+	}
+	var rows=vlans.map(function(v){
+		var r=probeState.results[v.vid];
+		return {vid:v.vid,role:roleBadge(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):'-',omci:vlanFunction(v)+'（'+Object.keys(v.src).join('，')+'）'};
+	});
+	nodes.push(table(['VLAN ID','识别角色','协议','详情','OMCI 下发'],rows,['vid','role','proto','detail','omci']));
+	nodes.push(E('div',{'style':'margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap'},[
+		E('button',{'class':'cbi-button cbi-button-action','click':function(ev){ev.preventDefault();runProbe(vlans);}},probeState.busy?'探测中，请稍候…':'立即探测 VLAN'),
+		E('span',{'class':'xpon-note'},probeState.error?('探测失败：'+probeState.error):'每个 VLAN 约 5~7 秒；探测结果只在本页面保留，刷新页面后需重新探测。')
+	]));
+	return E('div',{},nodes);
+}
+
 function runtime(data){var nodes=[hero(data),cards(data)];if(data.pon.error)nodes.unshift(E('div',{'class':'alert-message warning'},'无法读取 GPON 运行状态：%s'.format(data.pon.error)));
 var vlans=vlanRows(data);
-nodes.push(E('h3',{'class':'xpon-section-title'},'已获取业务 VLAN'));
-nodes.push(E('p',{'class':'xpon-note'},'VLAN、承载端口与功能均由 OLT 在 GPON 注册后通过 OMCI 下发，固件不做固定映射：“任意 VLAN（4096）”不列出。'));
-if(vlans.length)
-	nodes.push(table(['VLAN ID','功能说明','来源'],vlans.map(function(v){return {vid:v.vid,name:vlanFunction(v),src:Object.keys(v.src).join('，')};}),['vid','name','src']));
-else
-	nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
+nodes.push(probeSection(vlans));
 /* 以太网 UNI：优先使用 OMCI 上报的 UNI 列表；CTC 线路只上报 VEIP 时，
  * 后端会回退到交换机端口（lan1~lan4）的实时状态，避免出现空白。 */
 var unis=(data.unis&&data.unis.value)||[];
@@ -127,4 +168,4 @@ else
 	}),['name','enabled','carrier','speed']));
 return E('div',{},nodes);}
 
-return view.extend({load:snapshot,render:function(data){poll.add(function(){return snapshot().then(function(next){var node=document.getElementById('xpon-runtime');if(node)dom.content(node,runtime(next));});},5);return E('div',{},[E('style',{},DASHBOARD_CSS),E('div',{id:'xpon-runtime'},runtime(data))]);},handleSaveApply:null,handleSave:null,handleReset:null});
+return view.extend({load:snapshot,render:function(data){lastData=data;repaint=function(){var node=document.getElementById('xpon-runtime');if(node&&lastData)dom.content(node,runtime(lastData));};poll.add(function(){return snapshot().then(function(next){lastData=next;repaint();});},5);return E('div',{},[E('style',{},DASHBOARD_CSS),E('div',{id:'xpon-runtime'},runtime(data))]);},handleSaveApply:null,handleSave:null,handleReset:null});

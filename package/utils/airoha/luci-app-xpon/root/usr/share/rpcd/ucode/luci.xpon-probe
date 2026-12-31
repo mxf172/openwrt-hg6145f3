@@ -1,0 +1,57 @@
+#!/usr/bin/env ucode
+
+'use strict';
+
+import { popen } from 'fs';
+
+const PROBE_BIN = '/usr/libexec/xpon-vlan-probe';
+const MAX_VLANS = 16;
+
+function collect_vids(input) {
+	const vids = [];
+	const list = (type(input) == 'array') ? input : ((type(input) == 'string') ? split(input, /[ ,]+/) : []);
+
+	for (let item in list) {
+		const text = '' + item;
+		if (!match(text, /^[0-9]+$/))
+			continue;
+		const vid = int(text);
+		if (vid < 1 || vid > 4094)
+			continue;
+		push(vids, text);
+	}
+
+	return vids;
+}
+
+function probe(request) {
+	const args = (request && request.args) || {};
+	const vids = collect_vids(args.vlans);
+
+	if (!length(vids))
+		return { error: '没有可探测的 VLAN 编号' };
+
+	if (length(vids) > MAX_VLANS)
+		return { error: '单次最多探测 ' + MAX_VLANS + ' 个 VLAN' };
+
+	const proc = popen(PROBE_BIN + ' ' + join(' ', vids), 'r');
+	if (!proc)
+		return { error: '无法执行 ' + PROBE_BIN };
+
+	const output = proc.read('all') || '';
+	proc.close();
+
+	if (!match(output, /"vlans"/))
+		return { error: '探测脚本没有返回有效结果' };
+
+	return { result: output };
+}
+
+return {
+	'xpon.probe': {
+		probe: {
+			args: { vlans: [] },
+			call: probe
+		}
+	}
+};

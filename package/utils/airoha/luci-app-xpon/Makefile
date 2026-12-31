@@ -8,7 +8,7 @@ LUCI_TITLE:=LuCI support for Linux xPON, OMCI and EPON
 LUCI_PKGARCH:=all
 PKG_MAINTAINER:=Matheus Sampaio Queiroga <srherobrine20@gmail.com>
 PKG_LICENSE:=GPL-2.0-only
-LUCI_DEPENDS:=+luci-base +xpon-agent @TARGET_airoha
+LUCI_DEPENDS:=+luci-base +xpon-agent +ppp-mod-pppoe @TARGET_airoha
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

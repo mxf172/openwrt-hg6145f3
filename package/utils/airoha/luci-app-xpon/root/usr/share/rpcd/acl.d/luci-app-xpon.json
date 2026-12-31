@@ -26,6 +26,9 @@
 					"omci_mib_list",
 					"omci_mib_get",
 					"omci_profile_list"
+				],
+				"xpon.probe": [
+					"probe"
 				]
 			},
 			"uci": [
