@@ -111,6 +111,34 @@ var probeState={busy:false,results:{},error:null};
 var lastData=null;
 var repaint=function(){};
 
+/* VLAN → GEM 端口：ME 84（按 UNI 实例的 VLAN 过滤表）→ ME 47（MAC 桥端口，tp_type=3
+ * 表示指向 GEM IW TP，tp_pointer 是 ME 266 实例）→ ME 266（gem_port_id 指向 ME 268
+ * 实例）→ ME 268（首字段即 GEM 端口号）。链路任一环缺失就不显示，避免给出错误的映射。 */
+function gemByVlan(data){
+	var objs=(data.mib&&data.mib.value)||[],me47={},me266={},me268={},out={};
+	function word(hex,off){return (hex&&hex.length>=off+4)?parseInt(hex.substr(off,4),16):null;}
+	function byte(hex,off){return (hex&&hex.length>=off+2)?parseInt(hex.substr(off,2),16):null;}
+	objs.forEach(function(o){
+		var hex=String(o.data||'').replace(/[^0-9a-fA-F]/g,''),id=Number(o.entity_id),cls=Number(o.class_id);
+		if(cls===47)me47[id]=hex;
+		else if(cls===266)me266[id]=hex;
+		else if(cls===268)me268[id]=hex;
+	});
+	objs.forEach(function(o){
+		if(Number(o.class_id)!==84||!o.vlan_filter||!Array.isArray(o.vlan_filter.entries))return;
+		var port=me47[Number(o.entity_id)];
+		if(!port||byte(port,6)!==3)return;
+		var iw=word(port,8),gem=null;
+		if(iw!=null&&me266[iw]!=null){var ref=word(me266[iw],0);if(ref!=null&&me268[ref]!=null)gem=word(me268[ref],0);}
+		if(gem==null)return;
+		o.vlan_filter.entries.forEach(function(e){
+			var vid=Number(e.vid!=null?e.vid:e.tci);
+			if(vid&&vid!==4096&&out[vid]==null)out[vid]=gem;
+		});
+	});
+	return out;
+}
+
 var ROLE_TEXT={internet:'internet',dhcp:'DHCP',iptv:'iptv','in-use':'已在使用'};
 var ROLE_CLASS={internet:'ok',dhcp:'warn',iptv:'warn','in-use':'info'};
 
@@ -131,7 +159,7 @@ function runProbe(vlans){
 	}).catch(function(e){probeState.busy=false;probeState.error=(e&&e.message)||String(e);repaint();});
 }
 
-function probeSection(vlans){
+function probeSection(vlans,gems){
 	var nodes=[E('h3',{'class':'xpon-section-title'},'OMCI + 主动 VLAN 探测')];
 	if(!vlans.length){
 		nodes.push(E('p',{},'暂未从 OMCI MIB 读取到业务 VLAN（ME 84 / ME 171 无条目）。'));
@@ -142,10 +170,10 @@ function probeSection(vlans){
 		var r=probeState.results[v.vid];
 		/* 探测完成后，没有任何业务响应的 VLAN 直接隐藏，只留有用途的 */
 		if(probed&&r&&r.role==='unknown'){hidden++;return;}
-		rows.push({vid:v.vid,role:roleText(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):('未探测（OMCI：'+vlanFunction(v)+'）')});
+		rows.push({gem:(gems&&gems[v.vid]!=null)?gems[v.vid]:'-',vid:v.vid,role:roleText(r?r.role:null),proto:r?text(r.proto):'-',detail:r?text(r.detail):('未探测（OMCI：'+vlanFunction(v)+'）')});
 	});
 	if(rows.length)
-		nodes.push(table(['VLAN ID','识别角色','协议','详情'],rows,['vid','role','proto','detail']));
+		nodes.push(table(['GEM','VLAN ID','识别角色','协议','详情'],rows,['gem','vid','role','proto','detail']));
 	else
 		nodes.push(E('p',{},probed?'探测完成，没有发现承载业务的 VLAN。':'暂无可显示的 VLAN。'));
 	nodes.push(E('div',{'style':'margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap'},[
@@ -158,7 +186,7 @@ function probeSection(vlans){
 
 function runtime(data){var nodes=[hero(data),cards(data)];if(data.pon.error)nodes.unshift(E('div',{'class':'alert-message warning'},'无法读取 GPON 运行状态：%s'.format(data.pon.error)));
 var vlans=vlanRows(data);
-nodes.push(probeSection(vlans));
+nodes.push(probeSection(vlans,gemByVlan(data)));
 /* 以太网 UNI：优先使用 OMCI 上报的 UNI 列表；CTC 线路只上报 VEIP 时，
  * 后端会回退到交换机端口（lan1~lan4）的实时状态，避免出现空白。 */
 var unis=(data.unis&&data.unis.value)||[];
